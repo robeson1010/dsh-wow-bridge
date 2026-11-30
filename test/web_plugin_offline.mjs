@@ -385,13 +385,28 @@ check(ms.on && ms.id === 'schedule-3', '(o) and ticking the box again makes a ne
 ms = (await api('settings', { marketReport: false })).body.market;
 check(ms.on === false && tasks.size === 0 && !('marketReportId' in conf()) && schCalls.edit.at(-1).action === 'delete', '(o) switched off: the task is deleted');
 
+// (p) the AH button: the question brings the game's prices of the watchlist items; they are kept for the tool
+const liveFile = path.join(dataDir, 'ah-live.json');
+await send({ type: 'ask', q: '买卖行情（拍卖行现价）', live: { listed: 80, items: [[4306, 190, 20800], [8170, 1846, 10670], ['bad'], [3, -5, 1]] } });
+const sLive = await waitSlot(19);
+const liveSaved = JSON.parse(fs.readFileSync(liveFile, 'utf8'));
+const liveSid = sessions()['Tester-Forever'].sessionId;
+const livePrompt = agents.get(liveSid).history.at(-1);
+check(!!sLive && JSON.stringify(liveSaved.items) === '[[4306,190,20800],[8170,1846,10670]]' && liveSaved.listed === 80 && liveSaved.server === 'eu-pvp' && liveSaved.faction === 'alliance'
+  && Math.abs(liveSaved.at - Date.now()) < 60000, `(p) the checked prices are saved with server and faction: ${JSON.stringify(liveSaved)}`);
+check(livePrompt.includes('读到了清单里 2 种常用物品的游戏现价') && !livePrompt.includes('20800') && !livePrompt.includes('"live"'), '(p) the prompt says the prices are there, without the prices');
+fs.rmSync(liveFile, { force: true });
+await send({ type: 'ask', q: '普通问题', live: { items: 'nonsense' } });
+await waitSlot(20);
+check(!fs.existsSync(liveFile) && !agents.get(sessions()['Tester-Forever'].sessionId).history.at(-1).includes('游戏现价'), '(p) nothing usable: nothing saved, nothing said');
+
 // (e) dispose in the middle of a question: no slot is written
 answerDelay = 1500;
 await send({ type: 'ask', q: '卸载时的问题' });
 await sleep(300);
 for (const d of ctx.disposers) await d();
 await sleep(2500);
-check(readSlot(19) === null, '(e) no mailbox write after the plugin was disposed');
+check(readSlot(21) === null, '(e) no mailbox write after the plugin was disposed');
 
 // (g) nothing escaped as an uncaught exception or unhandled rejection
 check(fatal.length === 0, `(g) no uncaught exceptions / unhandled rejections${fatal.length ? `: ${fatal.join(' | ')}` : ''}`);

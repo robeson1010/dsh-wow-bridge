@@ -21,6 +21,7 @@ import * as MB from './lib/fontmail.mjs';
 import { readAdvances } from './lib/ttf.mjs';
 import { findAddOns, addOnsOf, syncAddon, addonState, addonVersion, pickFolder, saveLocalConfig, FLAVOR } from './lib/setup.mjs';
 import { readSettings, serverInfo, SERVERS, FACTIONS } from './lib/settings.mjs';
+import { liveFromRequest, writeLive } from './lib/liveprices.mjs';
 import { voiceStatus, runVoiceScript } from './lib/voice.mjs';
 import { packageInfo, checkUpdate, newer } from './lib/update.mjs';
 import { restartDshWeb, isDesktopHost } from './lib/restart.mjs';
@@ -576,6 +577,19 @@ export function apply(ctx, config) {
     // translations get their own session per character: they must not fill the question session's context
     const key = type === 'translate' ? `${charKeyOf(req)}·翻译` : charKeyOf(req);
     log(`收到 ${id}（${via}，${key}，${type}）${type === 'ask' || type === 'translate' ? `：${q.slice(0, 60)}${q.length > 60 ? '…' : ''}` : ''}`);
+    // the game's AH prices of the watchlist items (the addon's "DSH 买卖" button): kept for wow_flip_market, never
+    // put into the prompt itself (only how many there are)
+    if (type === 'ask') {
+      const live = liveFromRequest(req);
+      if (live) {
+        try {
+          writeLive(cfg.dataDir, { ...live, server: readSettings(cfg.dataDir).server, faction: factionOf(req.ctx ?? {}) === 'Alliance' ? 'alliance' : 'horde' });
+          req.liveCount = live.items.length;
+          log(`拍卖行现价：${live.items.length} 种常用物品`);
+        } catch (e) { log(`拍卖行现价保存失败：${e?.message}`); }
+      }
+    }
+    delete req.live;
     let text;
     if (type === 'ping') {
       text = `链路正常：语音上行、字体回传都通了。桥接模式：dsh web 插件（预设 ${cfg.preset}，${store.get(key)?.sessionId ? '续接已有对话' : '下个问题开新对话'}）。`;

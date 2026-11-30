@@ -18,14 +18,16 @@ import { makeVendorLookup } from './vendors.js';
 import { makeApi, houseKey, housesUrl, watchUrl, auctionsUrl, ladderIds, flipMarketText } from './foreverah.js';
 import { WATCH_IDS, WATCHLIST_DATE } from './watchlist.js';
 import { makeTimes, timesText } from './markettimes.js';
-import { marketTarget as target, defaultDataDir } from './lib/settings.mjs';
+import { marketTarget as target, defaultDataDir, readSettings } from './lib/settings.mjs';
+import { readLive } from './lib/liveprices.mjs';
 
 export const name = 'wowf-market-tools';
 export const inject = ['tools'];
 
 // load: wowauctions pages; vendorsOf: 无限图鉴 vendor lists; api: Forever AH JSON (./foreverah.js);
-// times: the stored buy/sell-hours statistics and their background runs (./markettimes.js makeTimes)
-export function tools(load, vendorsOf = async () => new Map(), api = async () => { throw new Error('Forever AH 没有接上。'); }, times = null) {
+// times: the stored buy/sell-hours statistics and their background runs (./markettimes.js makeTimes);
+// liveOf(faction): the game's AH prices the player just read with the addon's "DSH 买卖" button, or null
+export function tools(load, vendorsOf = async () => new Map(), api = async () => { throw new Error('Forever AH 没有接上。'); }, times = null, liveOf = () => null) {
   const text = { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] };
   return [
     defineTool({
@@ -72,6 +74,7 @@ export function tools(load, vendorsOf = async () => new Map(), api = async () =>
       description: '买卖行情：玩家只说“行情”，或者问现在最值得买什么、卖什么、买什么转手能赚、低买高卖、买卖利益，而没有指定物品或专业时用。'
         + '在固定的大交易量常见物品清单（布、皮、矿、锭、草药、附魔材料、药水、包等）里，按玩家拍卖行（欧服或美服，按设置里的规则集和阵营）现在的价格，'
         + '列出最值得买的（一口价、数量、入手上限、预期卖价、预计净利）和最值得卖的（比市场价高多少、挂多少）。'
+        + '玩家在拍卖行点了“DSH 买卖”按钮时，插件已经把游戏里刚读到的现价交给这个工具，它会自动拿现价对比，不用传价格。'
         + '玩家问什么时候（几点、星期几）买卖最划算时 view 传 times：给出这份清单一天里最便宜和最贵的时段，以及时段差最明显的物品。'
         + '数据来自 Forever AH（forever-ah.com，暴雪 Battle.net API，约每小时一份快照）。',
       parameters: {
@@ -92,12 +95,15 @@ export function tools(load, vendorsOf = async () => new Map(), api = async () =>
           return '买卖时段统计还没有算过：已经开始在后台读这份清单近 30 天的逐小时价格（Forever AH，每秒一个请求，约两分钟）。请玩家两分钟后再问一次；现在想知道该买卖什么，可以先问“行情”。';
         }
         const market = await api(watchUrl(key, WATCH_IDS), signal);
-        // the cheap end of the best buys, to count the units; a failed read is told apart from "not read" (null)
+        let live = null;
+        try { live = liveOf(faction); } catch { live = null; }
+        // the cheap end of the best buys, to count the units; a failed read is told apart from "not read" (null).
+        // Not with the game's prices: the snapshot's auctions are older than them.
         const ladders = new Map();
-        for (const id of ladderIds(market)) {
+        for (const id of live ? [] : ladderIds(market)) {
           try { ladders.set(id, await api(auctionsUrl(key, id), signal)); } catch { ladders.set(id, null); }
         }
-        return flipMarketText({ market, ladders, listed: WATCH_IDS.length, listDate: WATCHLIST_DATE, faction, server });
+        return flipMarketText({ market, ladders, listed: WATCH_IDS.length, listDate: WATCHLIST_DATE, faction, server, live });
       },
     }),
   ];
@@ -112,7 +118,8 @@ export function apply(ctx) {
   try { ctx.effect(() => () => { try { life.abort(); } catch { /* ignore */ } }, 'wowf-market-tools: stop background runs'); } catch { /* no effect support: runs end on their own */ }
   const api = makeApi();
   const times = makeTimes(api, { dataDir: defaultDataDir, ids: WATCH_IDS, signal: life.signal, log: (m) => { try { console.log(`[wow-dsh-bridge] ${m}`); } catch { /* ignore */ } } });
-  for (const t of tools(load, vendorsOf, api, times)) {
+  const liveOf = (faction) => readLive(defaultDataDir(), { server: readSettings().server, faction });
+  for (const t of tools(load, vendorsOf, api, times, liveOf)) {
     try { ctx.tools.register(t); } catch (e) { console.error(`[wow-dsh-bridge] register ${t?.name}: ${e?.message}`); }
   }
 }

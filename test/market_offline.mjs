@@ -9,9 +9,10 @@ import {
 import { vendorFromUsage, usageFromRpc, makeVendorLookup } from '../dsh-web/vendors.js';
 import {
   HOUSE_IDS, IDS_MAX, houseKey, housesUrl, watchUrl, auctionsUrl, netOf, assess, rank, ladderIds, lotFromLadder, lotCap, cheapUnits,
-  flipMarketText, makeApi,
+  flipMarketText, makeApi, withLive,
 } from '../dsh-web/foreverah.js';
 import { WATCHLIST, WATCH_IDS, WATCHLIST_DATE } from '../dsh-web/watchlist.js';
+import { liveFromRequest, writeLive, readLive, LIVE_FILE, LIVE_MAX_AGE_MS } from '../dsh-web/lib/liveprices.mjs';
 import {
   historyUrl, timeProfile, steady, overall, collectTimes, timesText, readTimes, writeTimes, makeTimes, TIMES_FILE, FRESH_MS, SWING_FOR_FLIP,
 } from '../dsh-web/markettimes.js';
@@ -470,6 +471,65 @@ await assert.rejects(tools(async () => item.props.pageProps, undefined, counting
 assert.ok(!('wait' in timesTool.parameters));
 fs.rmSync(tmpTimes, { recursive: true, force: true });
 fs.rmSync(timesDir, { recursive: true, force: true });
+
+// ---- the game's live AH prices (the addon's "DSH 买卖" button; dsh-web/lib/liveprices.mjs) ----
+// the addon's copy of the list is the same list
+const luaList = fs.readFileSync(path.join(HERE, '..', 'dsh-web', 'addon', 'DSHChat', 'Watchlist.lua'), 'utf8');
+assert.deepEqual([...luaList.matchAll(/^\t\t(\d+),/gm)].map((m) => Number(m[1])), WATCH_IDS, 'Watchlist.lua = watchlist.js');
+assert.ok(luaList.includes(`date = "${WATCHLIST_DATE}"`));
+// what the game sends is checked
+const LNOW = Date.parse('2026-11-30T12:00:00Z');
+assert.equal(liveFromRequest({}), null);
+assert.equal(liveFromRequest({ live: { items: [] } }), null);
+assert.equal(liveFromRequest({ live: { items: 'x' } }), null);
+const lv = liveFromRequest({ live: { listed: 80, items: [[4306, 190, 20800], [4306, 1, 1], [0, 5, 5], [7, -1, 1], ['8170', '1846.4', '10670'], [9, 5, 'x'], 'junk', [12, 1e13, 1]] } }, LNOW);
+assert.deepEqual(lv, { at: LNOW, items: [[4306, 190, 20800], [8170, 1846, 10670]], listed: 80 });
+assert.equal(liveFromRequest({ live: { items: Array.from({ length: 300 }, (_, i) => [i + 1, 10, 1]) } }).items.length, 200, 'at most 200 items');
+// stored once, read back only when fresh and for the same server and faction
+const liveDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dshb-live-'));
+assert.equal(readLive(liveDir, { server: 'eu-pvp', faction: 'horde' }, LNOW), null);
+writeLive(liveDir, { ...lv, server: 'eu-pvp', faction: 'horde' });
+assert.deepEqual(readLive(liveDir, { server: 'eu-pvp', faction: 'horde' }, LNOW + 60000).items, lv.items);
+assert.equal(readLive(liveDir, { server: 'eu-pvp', faction: 'alliance' }, LNOW), null, 'another faction');
+assert.equal(readLive(liveDir, { server: 'us-pvp', faction: 'horde' }, LNOW), null, 'another server');
+assert.equal(readLive(liveDir, { server: 'eu-pvp', faction: 'horde' }, LNOW + LIVE_MAX_AGE_MS + 1), null, 'too old');
+assert.deepEqual(fs.readdirSync(liveDir), [LIVE_FILE]);
+fs.rmSync(liveDir, { recursive: true, force: true });
+// the game's prices replace the snapshot's lowest price and quantity; the reference prices stay
+const liveMade = { at: Date.parse('2026-11-28T10:08:56Z'), items: [[1, 650, 40], [2, 1500, 9], [3, 600, 12], [5, 990, 3], [6, 1400, 5], [4, 400, 50]] };
+const wl = withLive(made, liveMade);
+assert.equal(wl.market.rows.find((r) => r.item.item_id === 1).current.min_unit, 650);
+assert.equal(wl.market.rows.find((r) => r.item.item_id === 1).current.quantity, 40);
+assert.equal(wl.market.rows.find((r) => r.item.item_id === 1).stats.market_value, 1000);
+assert.deepEqual(wl.absent.map((a) => a.id), [], 'every judged item was read (7 sells too little: not listed as absent)');
+const liveText = flipMarketText({ market: made, live: liveMade, listed: 80, listDate: '2026-11-28', faction: 'horde', now: FA_NOW });
+const liveRows = liveText.split('\n');
+assert.equal(liveRows[0], '买卖行情 · 欧服 PvP 部落拍卖行（游戏现价对比网上参考价）');
+assert.ok(liveRows[1].startsWith('现价：玩家2 分钟前在拍卖行读到的游戏实时价格（读到 6 种）；参考价（市场价、历史价、日销量）：Forever AH forever-ah.com') && liveRows[1].includes('49 分钟前的快照'), liveRows[1]);
+// item 3 at 6s: +50% -> 达标; item 1 at 6s50c: +38.8% -> 接近; item 2 at 15s: far; item 4 is falling: wait
+assert.ok(liveText.includes('【现在最值得买】达标 1 种，接近 1 种：'), liveText);
+assert.ok(liveText.includes('- Item 3（item:3）【达标】：游戏现价 6银，在售 12 个；入手上限 6银93铜，预期卖 9银50铜，按现价算净利 +50%；日销约 100。只买不高于入手上限的那几档，第一次别超过半天的销量（约 50 个）'), liveText);
+assert.ok(liveText.includes('- Item 1（item:1）【接近】：游戏现价 6银50铜，在售 40 个'), liveText);
+assert.ok(liveText.includes('- Item 2（item:2）：游戏现价 15银，入手上限 6银93铜（还要再跌 54%）'), liveText);
+assert.ok(liveText.includes('- Item 2（item:2）【值得卖】：游戏现价 15银，比市场价 12银 高 25%') && liveText.includes('先别买（便宜，但市场价在跌）：Item 4（item:4'), liveText);
+assert.ok(liveText.includes('提醒：现价是玩家刚在拍卖行读到的') && !liveText.includes('低价单可能已经被买走'), liveText);
+assert.ok(liveText.indexOf('Item 3（item:3）【达标】') < liveText.indexOf('Item 1（item:1）【接近】'), 'the better buy first');
+// items not read in game: named, with their market value
+const partial = flipMarketText({ market: made, live: { at: liveMade.at, items: [[1, 650, 40]] }, listed: 80, faction: 'horde', now: FA_NOW });
+assert.ok(partial.includes('游戏里没读到价格的有 5 种（现在可能没人挂，也可能没进收藏') && partial.includes('Item 2（item:2，市场价 10银）'), partial);
+assert.ok(partial.includes('（读到 1 种）') && !partial.includes('- Item 3（'), partial);
+// the tool: with the game's prices no auctions are read and the text says where the prices come from
+let liveAsked = [];
+apiCalls = [];
+apiMarket = made;
+const liveTool = tools(async () => item.props.pageProps, undefined, makeApi(fakeApi, { gapMs: 0 }), null, (f) => { liveAsked.push(f); return liveMade; })[2];
+const liveOut = await liveTool.execute({}, {});
+assert.deepEqual(liveAsked, ['horde']);
+assert.deepEqual(apiCalls, [housesUrl(), watchUrl(21, WATCH_IDS)], 'no auction ladders with live prices');
+assert.ok(liveOut.startsWith('买卖行情 · 欧服 PvP 部落拍卖行（游戏现价对比网上参考价）') && liveOut.includes('Item 3（item:3）【达标】：游戏现价 6银'), liveOut);
+const brokenLive = tools(async () => item.props.pageProps, undefined, makeApi(fakeApi, { gapMs: 0 }), null, () => { throw new Error('disk'); })[2];
+assert.ok((await brokenLive.execute({ faction: 'alliance' }, {})).includes('（Forever AH forever-ah.com'), 'a failing live reader falls back to the snapshot');
+apiMarket = fa.market;
 
 console.log('market_offline: ok');
 console.log('\n--- sample item output ---\n' + t1 + '\n\n--- sample profession output ---\n' + t2 + '\n\n--- sample flip output ---\n' + flip);

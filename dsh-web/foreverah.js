@@ -133,32 +133,59 @@ function ago(iso, now) {
   return { text: min < 60 ? `${min} 分钟前的快照` : `${(min / 60).toFixed(1)} 小时前的快照`, min };
 }
 
+// The live AH prices the player just read in game (the addon's "DSH 买卖" button, lib/liveprices.mjs): they replace
+// the snapshot's lowest price and quantity. The reference prices (market value, long-run value, sales) stay the
+// snapshot's. A watchlist item missing from them was not read in game: not on sale now, or not in the favorites.
+// Returns { market, absent: [assess() of the snapshot row, ...] }.
+export function withLive(market, live) {
+  const byId = new Map((Array.isArray(live?.items) ? live.items : []).map(([id, price, qty]) => [id, { price, qty }]));
+  const absent = [];
+  const rows = (Array.isArray(market?.rows) ? market.rows : []).map((r) => {
+    const l = byId.get(r?.item?.item_id);
+    if (l) return { ...r, current: { ...(r.current ?? {}), min_unit: l.price, p10_unit: undefined, quantity: l.qty, live: true } };
+    const a = assess(r);
+    if (a) absent.push(a);
+    return { ...r, current: { ...(r.current ?? {}), min_unit: undefined, quantity: 0 } };
+  });
+  return { market: { ...market, rows }, absent };
+}
+
+const minutesAgo = (t, now) => { const m = Math.max(0, Math.round((now - t) / 60000)); return m < 1 ? '刚才' : `${m} 分钟前`; };
+
 // market: the watch request's answer; ladders: Map(item id -> auctions answer, or null when it could not be read);
-// listed: how many items the watchlist has; listDate: when it was last rebuilt
-export function flipMarketText({ market, ladders = new Map(), listed, listDate, faction, server = '欧服 PvP', now = Date.now() }) {
-  const age = ago(market?.as_of, now);
+// listed: how many items the watchlist has; listDate: when it was last rebuilt; live: the game's prices (withLive)
+export function flipMarketText({ market: snapshot, ladders = new Map(), listed, listDate, faction, server = '欧服 PvP', now = Date.now(), live = null }) {
+  const age = ago(snapshot?.as_of, now);
+  const { market, absent } = live ? withLive(snapshot, live) : { market: snapshot, absent: [] };
   const { judged, buys, sells, wait } = rank(market);
   // a buy stands on its lot when the auctions were read; a lowest price with no lot behind it does not count
   const entries = buys.slice(0, Math.max(SHOW, LADDERS)).map((a) => {
     if (a.roi < ROI_NEAR) return { a, kind: 'far' };
+    if (live) return { a, kind: 'live', near: a.roi < ROI_OK };   // the game's price: its auctions are the player's to see
     if (!ladders.has(a.id) || ladders.get(a.id) === null) return { a, kind: 'unread', near: a.roi < ROI_OK };
     const lot = lotFromLadder(ladders.get(a.id), a);
     return lot ? { a, kind: 'lot', lot, near: lot.near } : { a, kind: 'stray', cheap: cheapUnits(ladders.get(a.id), a) };
   });
-  const order = { lot: 0, unread: 1, stray: 2, far: 3 };
+  const order = { lot: 0, live: 1, unread: 1, stray: 2, far: 3 };
   entries.sort((x, y) => order[x.kind] - order[y.kind] || (y.lot?.profit ?? 0) - (x.lot?.profit ?? 0) || y.a.roi - x.a.roi);
-  const good = entries.filter((e) => (e.kind === 'lot' || e.kind === 'unread') && !e.near).length;
-  const near = entries.filter((e) => (e.kind === 'lot' || e.kind === 'unread') && e.near).length;
+  const counts = (e) => e.kind === 'lot' || e.kind === 'unread' || e.kind === 'live';
+  const good = entries.filter((e) => counts(e) && !e.near).length;
+  const near = entries.filter((e) => counts(e) && e.near).length;
   const high = sells.filter((a) => a.premium >= SELL_OK);
 
-  const lines = [
+  const lines = live ? [
+    `买卖行情 · ${server} ${factionZh(faction)}拍卖行（游戏现价对比网上参考价）`,
+    `现价：玩家${minutesAgo(live.at, now)}在拍卖行读到的游戏实时价格（读到 ${live.items.length} 种）；参考价（市场价、历史价、日销量）：Forever AH forever-ah.com，数据来自暴雪 Battle.net API，${age.text}。`,
+  ] : [
     `买卖行情 · ${server} ${factionZh(faction)}拍卖行（Forever AH forever-ah.com，数据来自暴雪 Battle.net API，${age.text}）`,
+  ];
+  lines.push(
     `范围：固定清单里的 ${listed ?? '?'} 种大交易量常见物品${listDate ? `（${listDate} 按全区日成交额选的）` : ''}，这次 ${judged.length} 种有足够的数据。`,
     `算法：买，预期卖价取“近 14 天市场价、历史价、下一档挂单价”里最低的再让 ${HAGGLE * 100}%，扣 ${AH_CUT * 100}% 手续费；入手上限是净利正好 ${ROI_NEAR * 100}% 的买价，`
       + `净利到 ${ROI_OK * 100}% 标达标（留了余量），${ROI_NEAR * 100}–${ROI_OK * 100}% 标接近，押金不算；低价货要能一次买完（不超过半天销量）才算。`
       + `卖，最低价比市场价和历史价都高出 ${SELL_OK * 100}% 以上算值得卖。`,
-  ];
-  if (age.min > 150) lines.push(`注意：这份快照已经是${age.text.replace('的快照', '')}的，平时每小时更新一次，现在的价格可能差得多。`);
+  );
+  if (age.min > 150) lines.push(`注意：${live ? '参考价的' : ''}这份快照已经是${age.text.replace('的快照', '')}的，平时每小时更新一次，现在的价格可能差得多。`);
 
   lines.push(`【现在最值得买】达标 ${good} 种，接近 ${near} 种${good + near ? '' : '：清单里现在没有到入手价的，下面是离入手上限最近的，等跌到上限再买'}：`);
   for (const e of entries.slice(0, SHOW)) {
@@ -167,6 +194,9 @@ export function flipMarketText({ market, ladders = new Map(), listed, listDate, 
       const l = e.lot, price = l.low === l.high ? `${coins(l.high)}/个` : `${coins(l.low)}–${coins(l.high)}/个`;
       lines.push(`${head}${l.near ? '【接近】' : '【达标】'}：一口价 ${price} 的共 ${l.units} 个${l.next ? `，下一档 ${coins(l.next)}` : ''}；入手上限 ${coins(l.ceiling)}，预期卖 ${coins(l.sell)}，`
         + `预计净利 ${pct(l.roi * 100)}；全买下约花 ${coins(l.cost)}，预计赚 ${coins(l.profit)}；日销约 ${Math.round(a.sold)}`);
+    } else if (e.kind === 'live') {
+      lines.push(`${head}${e.near ? '【接近】' : '【达标】'}：游戏现价 ${coins(a.min)}，在售 ${a.quantity} 个；入手上限 ${coins(a.ceiling)}，预期卖 ${coins(Math.floor(a.buyRef * (1 - HAGGLE)))}，`
+        + `按现价算净利 ${pct(a.roi * 100)}；日销约 ${Math.round(a.sold)}。只买不高于入手上限的那几档，第一次别超过半天的销量（约 ${lotCap(a)} 个）`);
     } else if (e.kind === 'unread') {
       lines.push(`${head}${e.near ? '【接近】' : '【达标】'}：最低 ${coins(a.min)}，入手上限 ${coins(a.ceiling)}，按最低价算净利 ${pct(a.roi * 100)}`
         + `（这次没读到挂单明细，低价的有几个要在拍卖行看）；日销约 ${Math.round(a.sold)}`);
@@ -176,7 +206,7 @@ export function flipMarketText({ market, ladders = new Map(), listed, listDate, 
         : '只是零星低价单，买下后只能贴着下一档卖，没有赚头';
       lines.push(`${head}：最低 ${coins(a.min)}，但${why}；入手上限 ${coins(a.ceiling)}，市场价 ${coins(a.value)}`);
     } else {
-      lines.push(`${head}：最低 ${coins(a.min)}，入手上限 ${coins(a.ceiling)}（还要再跌 ${Math.round((1 - a.ceiling / a.min) * 100)}%），市场价 ${coins(a.value)}，`
+      lines.push(`${head}：${live ? '游戏现价' : '最低'} ${coins(a.min)}，入手上限 ${coins(a.ceiling)}（还要再跌 ${Math.round((1 - a.ceiling / a.min) * 100)}%），市场价 ${coins(a.value)}，`
         + `${stock(a)}日销约 ${Math.round(a.sold)}${a.trend !== undefined ? `，市场价趋势 ${pct(a.trend)}` : ''}`);
     }
   }
@@ -185,13 +215,18 @@ export function flipMarketText({ market, ladders = new Map(), listed, listDate, 
   lines.push(`【现在最值得卖】（手里有货的话）值得卖的有 ${high.length} 种${high.length ? '' : '：现在没有明显偏高的，下面是相对最高的'}：`);
   for (const a of sells.slice(0, SHOW)) {
     const list = Math.max(1, a.min - 1);
-    lines.push(`- ${a.name}（item:${a.id}）${a.premium >= SELL_OK ? '【值得卖】' : ''}：最低 ${coins(a.min)}，比市场价 ${coins(a.sellRef)} ${a.premium >= 0 ? '高' : '低'} ${Math.abs(Math.round(a.premium * 100))}%；`
+    lines.push(`- ${a.name}（item:${a.id}）${a.premium >= SELL_OK ? '【值得卖】' : ''}：${live ? '游戏现价' : '最低'} ${coins(a.min)}，比市场价 ${coins(a.sellRef)} ${a.premium >= 0 ? '高' : '低'} ${Math.abs(Math.round(a.premium * 100))}%；`
       + `挂 ${coins(list)} 左右，卖出到手约 ${coins(Math.floor(list * (1 - AH_CUT)))}/个；${stock(a)}日销约 ${Math.round(a.sold)}${a.trend !== undefined ? `，市场价趋势 ${pct(a.trend)}` : ''}`);
   }
   if (wait.length) {
     lines.push('先别买（便宜，但市场价在跌）：' + wait.slice(0, SHOW_WAIT).map((a) => `${a.name}（item:${a.id}，市场价趋势 ${pct(a.trend)}）`).join('、'));
   }
-  lines.push(`提醒：这是 ${age.text}，低价单可能已经被买走，日销量也把撤单算了进去：先在拍卖行核实价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。`);
+  if (absent.length) {
+    lines.push(`游戏里没读到价格的有 ${absent.length} 种（现在可能没人挂，也可能没进收藏；手里有货的话搜一下，没人挂就能按市场价挂）：`
+      + absent.sort((x, y) => y.sold * y.value - x.sold * x.value).slice(0, SHOW_WAIT).map((a) => `${a.name}（item:${a.id}，市场价 ${coins(a.value)}）`).join('、'));
+  }
+  if (live) lines.push('提醒：现价是玩家刚在拍卖行读到的，参考价是网上的统计。买之前点开物品再看一眼价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。');
+  else lines.push(`提醒：这是 ${age.text}，低价单可能已经被买走，日销量也把撤单算了进去：先在拍卖行核实价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。`);
   lines.push(SITE);
   return lines.join('\n');
 }

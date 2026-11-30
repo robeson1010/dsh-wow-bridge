@@ -21,7 +21,7 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `dsh-web/addon/DSHChat/` | 游戏插件（dsh web 启动时由 `dsh-web/lib/setup.mjs` 自动装进游戏）。`Core.lua` 频道、提问、物品链接、回答渲染、地图位置（`{{loc:…}}`/`{{npc:…}}` → 游戏自带地图标记的 worldmap 链接）、采购清单（回答里的 `{{buy:…}}` 先列在聊天框，玩家点 [加进 Auctionator]、`/dshc buy`、菜单或在问题里要求后才进 Auctionator 购物清单「DSH 采购」）、`/dshc`（子命令表 `Core.commands`）；`Voice.lua` 上行；`Font.lua`/`Mailbox.lua` 回信；`QuickMenu.lua` 快捷提问按钮和菜单（Blizzard_Menu）；`Bindings.xml` 两个快捷键（客户端自动加载，不写进 TOC） |
+| `dsh-web/addon/DSHChat/` | 游戏插件（dsh web 启动时由 `dsh-web/lib/setup.mjs` 自动装进游戏）。`Core.lua` 频道、提问、物品链接、回答渲染、地图位置（`{{loc:…}}`/`{{npc:…}}` → 游戏自带地图标记的 worldmap 链接）、采购清单（回答里的 `{{buy:…}}` 先列在聊天框，玩家点 [加进 Auctionator]、`/dshc buy`、菜单或在问题里要求后才进 Auctionator 购物清单「DSH 采购」）、`/dshc`（子命令表 `Core.commands`）；`Voice.lua` 上行；`Font.lua`/`Mailbox.lua` 回信；`QuickMenu.lua` 快捷提问按钮和菜单（Blizzard_Menu）；`AuctionPanel.lua` 拍卖行窗口上方右侧的 [DSH 买卖] 按钮（加收藏、读现价、带着现价提问）；`Watchlist.lua` 常用物品清单的副本（生成的，不要手改）；`Bindings.xml` 两个快捷键（客户端自动加载，不写进 TOC） |
 | `dsh-web/voice/` | 静音语音引擎 C# 源码和安装脚本（设置页的“安装静音语音”跑它：弹 UAC，再完整重启游戏） |
 | `dsh-web/` | dsh web 组合包 `@local/dsh-wow-bridge`：`index.js` 桥接服务和设置页接口（`/api/wow-dsh-bridge/*`，DSH 的 connection 精确路由，只有本机主人能访问），`client.js` 设置页（手写的 lazy-CJS 工厂格式，React 用 `require('react').createElement`，挂在插件页的 `plugins.bundle.config`），`cordis.patch.yml` 插件配置 + 预设 `wowf`（人设在 `prefix`），`wowf-tool-policy.js` 工具白名单，`wowf-market-tools.js` + `wowauctions.js` 行情/制作利润工具，`vendors.js` 查商人卖不卖 |
 | `dsh-web/lib/` | 共用代码（管道、游戏进程跟踪、字体回信、提问格式 `answer.mjs` 的 `prompt()`、`setup.mjs` 找游戏目录 + 装游戏插件）。组合包必须自成一体：不准从 `dsh-web/` 外面 import 或读文件 |
@@ -46,7 +46,7 @@
    超过 8000 字只留头尾），只改模型看到的内容、不改工具返回值。
    新工具必须先进白名单；无限图鉴 MCP 只能挂在预设里，不准放进 mcp-manager（否则所有模式都看得到）。
    不准绕过 Cloudflare/CloudFront 验证，不准把 User-Agent 改成浏览器：Wowhead 的 /forever/ 页面 403，读不到就用搜索摘要。
-   价格只从网上查（用户要求），不读本机 Auctionator 的价格（插件只往 Auctionator 写购物清单）。来源跟设置页的服务器走（用户要求 2026-11-22）：
+   价格只从网上查（用户要求），不读本机 Auctionator 的价格（插件只往 Auctionator 写购物清单）。例外（用户要求 2026-11-30）：拍卖行的 [DSH 买卖] 按钮读玩家点按钮那一刻游戏拍卖行的现价（暴雪自己的收藏搜索），随问题发上来，`wow_flip_market` 拿它对比网上的参考价；见下面“拍卖行按钮”。来源跟设置页的服务器走（用户要求 2026-11-22）：
    欧服、美服 → wowauctions（我们的两个工具，无限图鉴拍卖价只能当“国服参考价”，`auction_house` 隐藏并拒绝）；
    国服 → 无限图鉴 `auction_house`（我们的两个工具隐藏并拒绝，item_usage 的拍卖块保留）。服务器和价格来源写在每个会话第一条消息的“服务器：”一行
    （`answer.mjs` 的 `serverLine()`），人设里不写具体服务器；改了服务器或阵营，`store.rollAll()` 让每个角色下一个问题开新会话，
@@ -130,9 +130,21 @@
   插件负责建、按服务器设置更新指令、改间隔、换对话、关掉时删除；设置存 `marketReport` / `marketReportId` / `marketHours`。**默认关**：发版会装到所有人电脑上，定时任务要花对方的额度。
   买卖时段统计不走定时任务：文件旧了由提问触发后台重算。
 
+## 拍卖行按钮（`AuctionPanel.lua`，0.5.8）
+
+- 用户要求（2026-11-30）：把常用物品加进拍卖行 favorites；在拍卖行加一个按钮，“点击按钮后，对比这些产品当前的价格是否值得买卖，选出来”，“对比过程走 AI MCP”。
+- 只在玩家点按钮（或 `/dshc fav on|off`）时动：把 `Watchlist.lua` 里缺的物品 `C_AuctionHouse.SetFavoriteItem` 加进收藏（每 0.1 秒 10 个，收藏满了就停），
+  记在 `DSHChatDB.ah.added`，`/dshc fav off` 只撤掉这些；然后走暴雪自己的 `AuctionHouseFrame:QueryAll(AllFavorites)`（“购买”页随之显示这些收藏），
+  从 `C_AuctionHouse.GetBrowseResults()` 取清单物品的最低一口价和数量（最多等 8 秒，不全就 `RequestMoreBrowseResults`），用 `Core:AskLive` 随问题发上来（请求里的 `live`）。
+  玩家在拍卖行忙（购买确认、弹窗、输入框有焦点：`Core.AuctionHouseBusy`）时不动。C_AuctionHouse 不是受保护函数，购买仍然只在暴雪或 Auctionator 自己的按钮里。
+- 插件端 `lib/liveprices.mjs`：`index.js` 校验 `live`（最多 200 项，数字范围），连同设置页的服务器和阵营存到 `<dataDir>/ah-live.json`（只留最新一份），提示词里只说“读到了 N 种现价”，不放价格。
+  `wow_flip_market` 读它（15 分钟内、同一服务器和阵营才算），用游戏现价替换快照的最低价和数量，参考价（市场价、历史价、日销量）仍是 Forever AH 的；这时不读快照的挂单阶梯（比现价旧）。
+- `Watchlist.lua` 和 `watchlist.js` 由 `tools/update-watchlist.mjs` 一起生成（只重写 Lua：`--lua`）；`test/market_offline.mjs` 核对两份一致。新文件要完整重启游戏才加载。
+- 按钮在窗口上方右侧：窗口下方是暴雪和 Auctionator 的标签页，再往下常是玩家头像框（2026-11-30 截图）。没在游戏里验证过的：包这类非商品物品用 `MakeItemKey(id)` 加的收藏能否被收藏搜索找到。
+
 ## 测试
 
-- `py -3.12 -X utf8 test/e2e_offline.py`：需要 `../compact-minimap/tools/vendor` 里的 lupa（Lua 5.1）。第 9 项测快捷菜单（菜单是模拟的：
+- `py -3.12 -X utf8 test/e2e_offline.py`：第 13 项测拍卖行按钮（C_AuctionHouse 和拍卖行窗口是模拟的）。需要 `../compact-minimap/tools/vendor` 里的 lupa（Lua 5.1）。第 9 项测快捷菜单（菜单是模拟的：
   真实的 Blizzard_Menu 行为要对照 Gethe/wow-ui-source 的 `forever` 分支，并在游戏里点一遍）。第 10 项测采购清单
   （Auctionator 是模拟的：真实行为对照游戏目录里 Auctionator 的 `Source/API/v1/ShoppingLists.lua` 和 `Source/Tabs/Shopping`）。
   第 11 项测地图位置（C_Map、QuestieDB、Questie ZoneDB 是模拟的：worldmap 链接点了能不能放标记要在游戏里点一下确认）。

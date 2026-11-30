@@ -132,6 +132,10 @@ export function prompt(req, opts = {}) {
   } else {
     lines.push(RULES_REMINDER);
   }
+  if (Number.isInteger(req.liveCount) && req.liveCount > 0) {
+    lines.push('', `玩家刚在拍卖行点了“DSH 买卖”按钮：插件读到了清单里 ${req.liveCount} 种常用物品的游戏现价，已经交给 wow_flip_market。`
+      + '调用它（不传 view）就会用这些现价和网上的参考价对比；照它的结果列出现在值得买和值得卖的，说明用的是游戏里刚读到的现价。');
+  }
   lines.push('', '玩家的问题：', String(req.q ?? ''));
   return lines.join('\n');
 }

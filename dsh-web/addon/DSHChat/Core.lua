@@ -486,7 +486,8 @@ local function NewId()
 	return ("%d%03d"):format(time(), counter)
 end
 
-local function Send(kind, text, links, asked)
+-- extra: more fields for the request (live: the AH prices AuctionPanel.lua read)
+local function Send(kind, text, links, asked, extra)
 	if Mailbox.Full() then
 		Say("回信槽位用完了：请完整退出游戏再进（/reload 不够）。")
 		return
@@ -494,6 +495,7 @@ local function Send(kind, text, links, asked)
 	local id = NewId()
 	local body = { v = 1, type = kind, id = id, slot = Mailbox.Next(), q = text, ctx = Context() }
 	if links and #links > 0 then body.links = links end
+	if type(extra) == "table" then for k, v in pairs(extra) do if body[k] == nil then body[k] = v end end end
 	local req = Json(body)
 	local ok, why = Voice:Send(req, id)
 	if not ok then
@@ -528,6 +530,12 @@ function Core:Ask(text)
 	Frame():AddMessage("|cff66ccff[DSH] 你：|r" .. text, R, G, B)
 	local plain, links, asked = Unlink(text)
 	Send("ask", plain, links, asked)
+end
+
+-- a question with the live AH prices of the watchlist items (AuctionPanel.lua): live = { items = { {id, price, qty}, ... }, listed = n }
+function Core:AskLive(text, live)
+	Frame():AddMessage("|cff66ccff[DSH] 你：|r" .. text, R, G, B)
+	Send("ask", text, nil, nil, { live = live })
 end
 
 -- ---------- translation ----------
@@ -646,6 +654,7 @@ end
 local function AuctionHouseShown()
 	return (AuctionHouseFrame and AuctionHouseFrame:IsShown()) or (AuctionFrame and AuctionFrame:IsShown()) or false
 end
+Core.AuctionHouseShown = AuctionHouseShown
 
 local function Shown(f) return type(f) == "table" and type(f.IsShown) == "function" and f:IsShown() and true or false end
 
@@ -664,6 +673,7 @@ local function AuctionHouseBusy()
 	for i = 1, 4 do if Shown(_G["StaticPopup" .. i]) then return true end end
 	return false
 end
+Core.AuctionHouseBusy = AuctionHouseBusy
 
 local function SetPendingAH(terms)
 	pendingAH = terms
@@ -953,6 +963,7 @@ SlashCmdList.DSHC = function(msg)
 		Say("地图：回答里的 [地图标记] 链接点了才在地图上放游戏自带的标记（问题里说“标到地图”“帮我导航”“带我去”会直接标第一个）")
 		Say("采购清单：DSH 列出要买的材料后，点 [加进 Auctionator] 或打 /dshc buy，才会放进 Auctionator 购物清单「" .. BUY_LIST .. "」（问题里说“加进购物清单”也行）")
 		Say("快捷提问：点 DSH 按钮（“打字提问”可切频道；等回答时按钮旁显示“正在回复…”），或在 按键设置 › DSH 频道 绑快捷键 · /dshc add 问题 · /dshc del 编号 · /dshc list · /dshc button on|off|reset")
+		Say("拍卖行：窗口下方的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏")
 		Say("/dshc chatdiag 查看最近一次切频道的诊断记录")
 	end
 end
@@ -998,6 +1009,10 @@ driver:SetScript("OnEvent", function(_, event, arg)
 		if ns.QuickMenu then
 			local ok, err = pcall(ns.QuickMenu.Init)
 			if not ok then Say("快捷提问按钮没加载：" .. tostring(err)) end
+		end
+		if ns.AuctionPanel then
+			local ok, err = pcall(ns.AuctionPanel.Init)
+			if not ok then Say("拍卖行的 DSH 买卖按钮没加载：" .. tostring(err)) end
 		end
 		Voice:Available()
 	elseif event == "AUCTION_HOUSE_SHOW" then

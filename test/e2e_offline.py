@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, '..', 'compact-minimap', 'tools', 'vendor'
 from lupa.lua51 import LuaRuntime  # noqa: E402
 
 PIPE = 'DSHBridgeTest'
-ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'Core.lua', 'QuickMenu.lua']
+ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'Core.lua', 'QuickMenu.lua', 'Watchlist.lua', 'AuctionPanel.lua']
 
 
 def advances(path):
@@ -927,6 +927,141 @@ def main():
         h.wait_chat('译文测试：how much is this')
         assert len(h.g.CHAT_TOUCHED) == 0, list(h.g.CHAT_TOUCHED.values())
         print('OK  translation: /dsht channel and [复制译文] use the local bridge, Blizzard chat box untouched')
+
+        # 13. the AH button: common items into the AH favorites, Blizzard's favorites search, the live prices go to DSH
+        # with the question (C_AuctionHouse and the AH frame are mocks: the real ones are Forever's Blizzard_AuctionHouseUI)
+        h.lua.execute('''
+          FAVS = { [12360] = true, [99999] = true }   -- one watchlist item and one other item the player starred
+          SET_CALLS, QUERIES, DIRECT = 0, 0, 0
+          AuctionHouseSearchContext = { AllFavorites = 7 }
+          C_AuctionHouse = {
+            MakeItemKey = function(id) return { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } end,
+            IsFavoriteItem = function(k) return FAVS[k.itemID] == true end,
+            SetFavoriteItem = function(k, on) SET_CALLS = SET_CALLS + 1 FAVS[k.itemID] = on or nil end,
+            FavoritesAreAvailable = function() return FAV_OK ~= false end,
+            HasMaxFavorites = function() local n = 0 for _ in pairs(FAVS) do n = n + 1 end return n >= (MAX_FAVS or 100) end,
+            HasFullBrowseResults = function() return FULL ~= false end,
+            RequestMoreBrowseResults = function() MORE = (MORE or 0) + 1 end,
+            GetBrowseResults = function() return BROWSE or {} end,
+            SearchForFavorites = function() DIRECT = DIRECT + 1 end,
+          }
+          AH_FRAME = CreateFrame("Frame")
+          AH_FRAME.shown = true
+          function AH_FRAME:QueryAll(ctx) QUERIES = QUERIES + 1 LAST_CTX = ctx end
+          AuctionHouseFrame = AH_FRAME
+          FOCUS, BUYING = nil, false
+          -- timers that honour their delay (the shared mock runs every timer on the next tick)
+          DELAYED = {}
+          SAVED_AFTER = C_Timer.After
+          C_Timer.After = function(d, fn) DELAYED[#DELAYED + 1] = { at = GetTime() + d, fn = fn } end
+          function RUN_DUE()
+            local again = true
+            while again do
+              again = false
+              for i, t in ipairs(DELAYED) do
+                if t.at <= GetTime() then table.remove(DELAYED, i) t.fn() again = true break end
+              end
+            end
+          end'''.encode('utf-8'))
+        def run(seconds):
+            for _ in range(int(seconds / 0.05)):
+                h.client.clock += 0.05
+                h.g.RUN_DUE()
+        # the button is made once Blizzard's AH UI is loaded, under the window next to the tabs
+        h.lua.execute(b'''
+          function FIND_WATCHER() for _, f in ipairs(FRAMES) do if f.events and f.events.ADDON_LOADED and f.events.AUCTION_HOUSE_SHOW and not f.events.PLAYER_LOGIN then return f end end end
+          function AH_BUTTONS() local n, b = 0 for _, f in ipairs(FRAMES) do if f.parent == AH_FRAME and f.kind == "Button" then n, b = n + 1, f end end return n, b end''')
+        watcher = h.g.FIND_WATCHER()
+        watcher.scripts[b'OnEvent'](watcher, b'ADDON_LOADED', b'Blizzard_AuctionHouseUI')
+        run(0.1)
+        ah_btn = h.g.AH_BUTTONS()[1]
+        assert ah_btn.text.decode('utf-8') == 'DSH 买卖', ah_btn.text
+        watcher.scripts[b'OnEvent'](watcher, b'AUCTION_HOUSE_SHOW')
+        run(0.1)
+        assert h.g.AH_BUTTONS()[0] == 1, 'one button only'
+        watch_ids = list(h.ns.Watchlist.ids.values())
+        assert len(watch_ids) == 80 and watch_ids[0] == 12360, watch_ids[:3]
+        # one click: the 79 missing items become favorites (the player's own stay), then Blizzard's favorites search
+        h.client.chat.clear()
+        h.g.BROWSE = h.lua.eval('''{
+          { itemKey = { itemID = 12360 }, minPrice = 371847, totalQuantity = 288 },
+          { itemKey = { itemID = 99999 }, minPrice = 5, totalQuantity = 1 },
+          { itemKey = { itemID = 8170 }, minPrice = 1846, totalQuantity = 10670 },
+          { itemKey = { itemID = 8170 }, minPrice = 2000, totalQuantity = 1 },
+          { itemKey = { itemID = 4306 }, minPrice = 0, totalQuantity = 3 },
+        }''')
+        spoken_before = len(h.client.spoken)
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        assert ah_btn.text.decode('utf-8') == '正在读价格…', ah_btn.text
+        run(1.5)
+        assert h.g.SET_CALLS == 79 and all(h.g.FAVS[i] for i in watch_ids) and h.g.FAVS[99999], 'the 79 missing ones added, nothing else touched'
+        added = h.g.DSHChatDB.ah.added
+        assert sum(1 for _ in added.keys()) == 79 and added[12360] is None, 'only the added ones are remembered'
+        assert h.g.QUERIES == 1 and h.g.LAST_CTX == 7 and h.g.DIRECT == 0, "Blizzard's own favorites search"
+        assert any('已把 79 种常用物品加进拍卖行收藏' in l for l in h.client.chat), h.client.chat
+        assert len(h.client.spoken) == spoken_before, 'nothing sent before the results arrive'
+        # the results arrive: the watchlist items among them go up with the question (not the other favorite, not a 0 price)
+        ev = next(f for f in h.g.FRAMES.values() if f.events and f.events[b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED'])
+        ev.scripts[b'OnEvent'](ev, b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+        req = sent_q()
+        assert req['type'] == 'ask' and req['q'] == '买卖行情（拍卖行现价）：清单里常用物品的现价我刚在拍卖行读好了，现在最值得买和最值得卖的是什么？', req['q']
+        assert req['live'] == {'items': [[12360, 371847, 288], [8170, 1846, 10670]], 'listed': 80}, req['live']
+        assert ah_btn.text.decode('utf-8') == 'DSH 买卖' and any('读到 2 种常用物品的现价' in l for l in h.client.chat), h.client.chat
+        assert any('[DSH] 你：' in l and '买卖行情（拍卖行现价）' in l for l in h.client.chat), 'the question is shown in chat'
+        # more pages: asked for, then read; the timeout reads whatever is there
+        h.g.FULL = False
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        run(0.2)
+        assert h.g.SET_CALLS == 79 and h.g.QUERIES == 2, 'nothing more to add'
+        ev.scripts[b'OnEvent'](ev, b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+        assert h.g.MORE == 1 and len(h.client.spoken) == spoken_before, 'not full yet: more requested, nothing sent'
+        run(8.5)
+        assert sent_q()['live']['items'][0] == [12360, 371847, 288], 'sent after the wait with what was there'
+        h.g.FULL = True
+        # the AH closes before the results: nothing sent
+        h.client.chat.clear()
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        run(0.2)
+        ev.scripts[b'OnEvent'](ev, b'AUCTION_HOUSE_CLOSED')
+        run(9)
+        assert any('拍卖行关了' in l for l in h.client.chat) and len(h.client.spoken) == spoken_before, h.client.chat
+        # guards: busy at the AH, AH closed, favorites not available, a second click while reading
+        h.client.chat.clear()
+        h.g.FOCUS = h.lua.table()
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        h.g.FOCUS = None
+        h.g.AH_FRAME.shown = False
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        h.g.AH_FRAME.shown = True
+        h.g.FAV_OK = False
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        h.g.FAV_OK = True
+        assert h.g.QUERIES == 3, 'none of the three started a search'
+        assert any('你正在拍卖行操作' in l for l in h.client.chat) and any('先打开拍卖行' in l for l in h.client.chat) \
+            and any('收藏暂时不可用' in l for l in h.client.chat), h.client.chat
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        ah_btn.scripts[b'OnClick'](ah_btn)
+        assert any('正在读拍卖行价格' in l for l in h.client.chat), 'a second click while reading waits'
+        run(9)
+        sent_q()
+        # /dshc fav off takes back only what DSH added; /dshc fav on adds them again; a full favorites list stops it
+        h.client.chat.clear()
+        g.SlashCmdList[b'DSHC'](b'fav off')
+        run(1.5)
+        assert h.g.FAVS[12360] and h.g.FAVS[99999] and not any(h.g.FAVS[i] for i in watch_ids[1:]), 'the player\'s own stay'
+        assert sum(1 for _ in h.g.DSHChatDB.ah.added.keys()) == 0 and any('撤掉了 DSH 加的 79 个收藏' in l for l in h.client.chat), h.client.chat
+        h.g.MAX_FAVS = 50
+        g.SlashCmdList[b'DSHC'](b'fav on')
+        run(1.5)
+        assert sum(1 for _ in h.g.FAVS.keys()) == 50 and any('加进收藏 48 种（收藏满了，没加完）' in l for l in h.client.chat), h.client.chat
+        h.g.MAX_FAVS = None
+        g.SlashCmdList[b'DSHC'](b'fav')
+        assert any('/dshc fav on 把 80 种常用物品加进拍卖行收藏' in l and 'DSH 加的 48 个' in l for l in h.client.chat), h.client.chat
+        h.g.AH_FRAME.shown = False
+        g.SlashCmdList[b'DSHC'](b'fav on')
+        assert any('先打开拍卖行再用' in l for l in h.client.chat)
+        h.lua.execute(b'C_Timer.After = SAVED_AFTER AuctionHouseFrame = nil')
+        print('OK  AH button: common items into the favorites (the player\'s own untouched, /dshc fav off takes back ours), favorites search, live prices sent with the question')
     except AssertionError as e:
         ok = False
         print('FAIL', e)
