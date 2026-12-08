@@ -334,7 +334,7 @@ const fakeApi = async (url, init) => {
   const body = url === housesUrl() ? fa.houses : url.includes('/auctions') ? lad([600, 10], [640, 20, 2], [990, 100]) : url.includes('ids=') ? apiMarket : {};
   return { status: 200, text: async () => JSON.stringify(body) };
 };
-const api = makeApi(fakeApi, { gapMs: 0 });
+const api = makeApi(fakeApi, { gapMs: 0, backoffMs: 0 });
 const wUrl = watchUrl(21, WATCH_IDS);
 assert.equal((await api(wUrl, undefined, 1000)).rows.length, fa.market.rows.length);
 await api(wUrl, undefined, 1000 + 9 * 60 * 1000);
@@ -347,6 +347,61 @@ assert.equal(apiCalls.length, 3, 'the house list is kept 12 hours');
 await assert.rejects(api('https://forever-ah.com/v1/busy'), /太频繁/);
 await assert.rejects(api('https://forever-ah.com/v1/down'), /HTTP 503/);
 await assert.rejects(api('https://forever-ah.com/v1/html'), /不是 JSON/);
+// busy, slow or unreachable: tried again (Retry-After honoured, within the budget); then the last good answer
+{
+  const keepAlive = setInterval(() => {}, 1000);   // AbortSignal.timeout timers do not hold the process open
+  try {
+  const hdr = (h) => ({ get: (k) => h[k.toLowerCase()] });
+  let n = 0, seen = [];
+  const flaky = async (url, init) => {
+    n++; seen.push(Date.now());
+    if (url.endsWith('/busy-once') && n === 1) return { status: 503, headers: hdr({ 'retry-after': '0.05' }), text: async () => '{"error":"server busy, try again"}' };
+    if (url.endsWith('/always-busy')) return { status: 503, headers: hdr({}), text: async () => '{"error":"server busy, try again"}' };
+    if (url.endsWith('/limit-long')) return { status: 429, headers: hdr({ 'retry-after': '60' }), text: async () => '' };
+    if (url.endsWith('/limit-short') && n === 1) return { status: 429, headers: hdr({ 'retry-after': '0' }), text: async () => '' };
+    if (url.endsWith('/slow')) return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }));
+    if (url.endsWith('/offline')) throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNRESET' } });
+    return { status: 200, headers: hdr({}), text: async () => '{"ok":1}' };
+  };
+  const rApi = (o = {}) => makeApi(flaky, { gapMs: 0, backoffMs: 1, timeoutMs: 80, ...o });
+  n = 0; seen = [];
+  assert.deepEqual(await rApi()('https://forever-ah.com/v1/busy-once'), { ok: 1 });
+  assert.equal(n, 2, 'a 503 is tried again');
+  assert.ok(seen[1] - seen[0] >= 45, 'Retry-After is honoured, waited ' + (seen[1] - seen[0]) + ' ms');
+  n = 0;
+  await assert.rejects(rApi()('https://forever-ah.com/v1/always-busy'), /这会儿忙（HTTP 503）/);
+  assert.equal(n, 3, 'three attempts at most');
+  n = 0;
+  await assert.rejects(rApi()('https://forever-ah.com/v1/always-busy', undefined, Date.now(), { tries: 1 }), /HTTP 503/);
+  assert.equal(n, 1, 'a read can ask for one attempt');
+  n = 0;
+  await assert.rejects(rApi()('https://forever-ah.com/v1/limit-long'), /太频繁/);
+  assert.equal(n, 1, 'a long Retry-After on 429 is not waited out');
+  n = 0;
+  assert.deepEqual(await rApi()('https://forever-ah.com/v1/limit-short'), { ok: 1 });
+  assert.equal(n, 2, 'a short Retry-After on 429 is waited out');
+  n = 0;
+  await assert.rejects(rApi({ timeoutMs: 1000 })('https://forever-ah.com/v1/slow'), /很慢（等了 1 秒没回）/);
+  assert.equal(n, 3, 'a timeout is tried again');
+  n = 0;
+  const tB = Date.now();
+  await assert.rejects(rApi({ timeoutMs: 1000, budgetMs: 1500, backoffMs: 100 })('https://forever-ah.com/v1/slow'), /很慢/);
+  assert.ok(n === 1 && Date.now() - tB < 1500, 'the budget stops further attempts: ' + n + ' in ' + (Date.now() - tB) + ' ms');
+  n = 0;
+  await assert.rejects(rApi()('https://forever-ah.com/v1/offline'), /连不上 Forever AH（ECONNRESET）/);
+  assert.equal(n, 3);
+  const ac = new AbortController(); ac.abort(new Error('stopped'));
+  await assert.rejects(rApi()('https://forever-ah.com/v1/slow', ac.signal), /stopped/);
+  // the last good answer (under 3 hours) stands in when the site fails; older ones do not
+  let down = false;
+  const stale = makeApi(async (url, init) => (down ? flaky('https://forever-ah.com/v1/always-busy', init) : flaky(url, init)), { gapMs: 0, backoffMs: 1 });
+  const sUrl = 'https://forever-ah.com/v1/houses/21/market?ids=1';
+  assert.deepEqual(await stale(sUrl, undefined, 1000), { ok: 1 });
+  down = true;
+  assert.deepEqual(await stale(sUrl, undefined, 1000 + 20 * 60 * 1000), { ok: 1 }, 'stale answer when the site is busy');
+  await assert.rejects(stale(sUrl, undefined, 1000 + 4 * 3600 * 1000), /HTTP 503/, 'too old to stand in');
+  } finally { clearInterval(keepAlive); }
+}
 const spaced = makeApi(fakeApi, { gapMs: 60 });
 const tSpaced = Date.now();
 await Promise.all([spaced('https://forever-ah.com/v1/a'), spaced('https://forever-ah.com/v1/b'), spaced('https://forever-ah.com/v1/c')]);
@@ -365,7 +420,7 @@ assert.deepEqual(apiCalls, [watchUrl(18, WATCH_IDS), auctionsUrl(18, 1), auction
 assert.ok(outA.includes('联盟拍卖行') && outA.includes('达标 2 种') && outA.includes('Item 1（item:1）【达标】：一口价 6银–6银40铜/个 的共 50 个'), outA);   // the fake ladder answers for both
 // an auctions request failing does not fail the answer: the item is listed as unread
 const noLadder = async (url, init) => (url.includes('/auctions') ? { status: 503, text: async () => '' } : fakeApi(url, init));
-const out4 = await tools(async () => item.props.pageProps, undefined, makeApi(noLadder, { gapMs: 0 }))[2].execute({}, {});
+const out4 = await tools(async () => item.props.pageProps, undefined, makeApi(noLadder, { gapMs: 0, backoffMs: 0 }))[2].execute({}, {});
 assert.ok(out4.includes('Item 1（item:1）【达标】：最低 6银，入手上限 6银93铜，按最低价算净利 +50%（这次没读到挂单明细'), out4);
 apiMarket = fa.market;
 // not connected (the default): a clear error, not a crash

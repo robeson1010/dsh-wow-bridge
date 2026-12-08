@@ -232,7 +232,32 @@ export function flipMarketText({ market: snapshot, ladders = new Map(), listed, 
 }
 
 // ---- fetch: one request at a time, GAP_MS apart, cached ----
-export function makeApi(fetchImpl = globalThis.fetch, { gapMs = GAP_MS } = {}) {
+// The site is slow or sheds load at times (seen 2026-12-08: a cold 80-item market read took 7-11 s, and an auctions
+// read answered 503 {"error":"server busy, try again"} with Retry-After: 2). So a busy answer (503/502/504, or 429
+// with a short Retry-After), a timeout or a network error is tried again, up to `tries` attempts, each one waiting
+// its turn; the waits honour Retry-After (capped at maxWaitMs). All attempts of one read stay within budgetMs, so a
+// question still gets its answer inside the bridge's answer timeout (110 s, with the model's own time on top).
+// When every attempt fails, an earlier answer still in the cache (at most staleMs old) is returned: the tool text
+// shows the snapshot time from the data itself. load(url, signal, now, { tries, budgetMs }) overrides per read.
+const RETRY_STATUS = new Set([502, 503, 504]);
+const sleep = (ms, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) return reject(signal.reason);
+  const t = setTimeout(() => { signal?.removeEventListener('abort', stop); resolve(); }, ms);
+  const stop = () => { clearTimeout(t); reject(signal.reason); };
+  signal?.addEventListener('abort', stop, { once: true });
+});
+const retryAfterMs = (r) => {
+  const v = r?.headers?.get?.('retry-after');
+  if (v == null || v === '') return undefined;
+  const s = Number(v);
+  if (Number.isFinite(s)) return Math.max(0, s * 1000);
+  const d = Date.parse(v);
+  return Number.isFinite(d) ? Math.max(0, d - Date.now()) : undefined;
+};
+
+export function makeApi(fetchImpl = globalThis.fetch, {
+  gapMs = GAP_MS, timeoutMs = 30000, tries = 3, budgetMs = 50000, backoffMs = 2000, maxWaitMs = 10000, staleMs = 3 * 3600 * 1000,
+} = {}) {
   const cache = new Map();   // url -> { t, value }
   let last = 0, chain = Promise.resolve();
   const turn = () => {
@@ -244,24 +269,64 @@ export function makeApi(fetchImpl = globalThis.fetch, { gapMs = GAP_MS } = {}) {
     chain = p.catch(() => {});
     return p;
   };
-  return async function load(url, signal, now = Date.now()) {
-    const ttl = url === housesUrl() ? HOUSES_CACHE_MS : CACHE_MS;
-    const hit = cache.get(url);
-    if (hit && now - hit.t < ttl) return hit.value;
+  // one attempt: { value } or { error, again: ms to wait before trying again (undefined: do not try again) }
+  async function attempt(url, signal, waitMs) {
+    signal?.throwIfAborted();
     await turn();
-    const r = await fetchImpl(url, {
-      headers: { 'user-agent': UA, accept: 'application/json' },
-      redirect: 'follow',
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
-    });
-    if (r.status === 429) throw new Error('Forever AH 说请求太频繁了，过一分钟再问。');
+    signal?.throwIfAborted();
+    let r;
+    try {
+      r = await fetchImpl(url, {
+        headers: { 'user-agent': UA, accept: 'application/json' },
+        redirect: 'follow',
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(waitMs)]) : AbortSignal.timeout(waitMs),
+      });
+    } catch (e) {
+      if (signal?.aborted) throw e;   // the question itself was cancelled
+      const slow = e?.name === 'TimeoutError';
+      return {
+        error: new Error(slow
+          ? `Forever AH 这会儿很慢（等了 ${Math.round(waitMs / 1000)} 秒没回），过一两分钟再问一次。`
+          : `连不上 Forever AH（${e?.cause?.code ?? e?.message ?? e}），过一会儿再问一次。`),
+        again: backoffMs,
+      };
+    }
+    const ra = retryAfterMs(r);
+    if (r.status === 429) {
+      return { error: new Error('Forever AH 说请求太频繁了，过一分钟再问。'), again: ra !== undefined && ra <= maxWaitMs ? ra : undefined };
+    }
+    if (RETRY_STATUS.has(r.status)) {
+      return { error: new Error(`Forever AH 这会儿忙（HTTP ${r.status}），过一两分钟再问一次；单件物品的行情可以改用 wow_item_market。`), again: Math.min(ra ?? backoffMs, maxWaitMs) };
+    }
     if (r.status !== 200) throw new Error(`Forever AH 返回 HTTP ${r.status}，暂时读不到；单件物品的行情可以改用 wow_item_market。`);
     const text = await r.text();
     if (text.length > MAX_BYTES) throw new Error('Forever AH 的回答太大，没有读。');
-    let value;
-    try { value = JSON.parse(text); } catch { throw new Error('Forever AH 的回答不是 JSON（网站可能改版了）。'); }
-    cache.set(url, { t: now, value });
+    try { return { value: JSON.parse(text) }; } catch { throw new Error('Forever AH 的回答不是 JSON（网站可能改版了）。'); }
+  }
+  return async function load(url, signal, now = Date.now(), { tries: n = tries, budgetMs: budget = budgetMs } = {}) {
+    const ttl = url === housesUrl() ? HOUSES_CACHE_MS : CACHE_MS;
+    const hit = cache.get(url);
+    if (hit && now - hit.t < ttl) return hit.value;
+    const end = Date.now() + budget;
+    let res;
+    try {
+      for (let i = 1; ; i++) {
+        res = await attempt(url, signal, Math.max(1000, Math.min(timeoutMs, end - Date.now())));
+        if (!res.error || res.again === undefined || i >= n) break;
+        const wait = res.again * i;
+        if (Date.now() + wait + 5000 > end) break;   // no time left for a useful attempt
+        await sleep(wait, signal);
+      }
+    } catch (e) {
+      if (signal?.aborted || !hit || now - hit.t >= staleMs) throw e;
+      return hit.value;
+    }
+    if (res.error) {
+      if (hit && now - hit.t < staleMs && !signal?.aborted) return hit.value;
+      throw res.error;
+    }
+    cache.set(url, { t: now, value: res.value });
     if (cache.size > 50) cache.delete(cache.keys().next().value);
-    return value;
+    return res.value;
   };
 }

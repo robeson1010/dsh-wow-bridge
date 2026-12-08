@@ -98,10 +98,11 @@ export function tools(load, vendorsOf = async () => new Map(), api = async () =>
         let live = null;
         try { live = liveOf(faction); } catch { live = null; }
         // the cheap end of the best buys, to count the units; a failed read is told apart from "not read" (null).
+        // Optional detail, so one quick retry only: the answer must not wait on it.
         // Not with the game's prices: the snapshot's auctions are older than them.
         const ladders = new Map();
         for (const id of live ? [] : ladderIds(market)) {
-          try { ladders.set(id, await api(auctionsUrl(key, id), signal)); } catch { ladders.set(id, null); }
+          try { ladders.set(id, await api(auctionsUrl(key, id), signal, Date.now(), { tries: 2, budgetMs: 15000 })); } catch { ladders.set(id, null); }
         }
         return flipMarketText({ market, ladders, listed: WATCH_IDS.length, listDate: WATCHLIST_DATE, faction, server, live });
       },
