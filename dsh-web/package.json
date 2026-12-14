@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-wow-bridge",
-  "version": "0.5.9",
+  "version": "0.5.10",
   "private": true,
   "description": "《魔兽世界：无限》游戏内 [DSH] 频道：提问、翻译、行情和买卖时段（欧服/美服 wowauctions 与 Forever AH，国服 无限图鉴）、地图标记、采购清单；带游戏插件、静音语音和设置页",
   "license": "MIT",
@@ -19,10 +19,10 @@
     "./client": "./client.js"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.3.0"
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5 <0.4.0"
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0"
   },
   "dsh": {
     "bundle": {

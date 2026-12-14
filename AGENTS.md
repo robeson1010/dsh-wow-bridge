@@ -110,6 +110,18 @@
   dsh-pocket 是 GPL-2.0：只参考做法，不准抄它的代码（本仓库是 MIT）。
 - **发版就是改版本号再推到 main**：`dsh-web/package.json` 的 `version`（必须比上一版大，semver）和 `DSHChat.toc` 的 `## Version`。
   推之前全部测试要过：推上去的东西几小时内就会装到所有人的电脑上。
+  顺序：提交版本号 → 打标签 `vX.Y.Z` → `node tools/update-index.mjs` → 提交 `index.json` → 推 `main` 和标签。
+- **插件索引**（DSH 0.3 的「发现」页，用户要求 2026-12-14）：仓库根目录 `index.json`（格式 1），玩家把仓库地址
+  `https://github.com/robeson1010/dsh-wow-bridge` 加为索引源，DSH 读默认分支上的这个文件。每个 `v*` 标签（从 0.5.1 起：
+  0.5.0 每次启动都建工作区）一个版本，`source` 是 `{type: git, url, commit: 标签的 40 位提交, path: dsh-web}`，
+  DSH 装成 `git+<url>.git#<commit>&path:/dsh-web`，和 `lib/update.mjs` 的 `gitSpec` 一模一样，所以两边的升级互通。
+  `index.json` 由 `tools/update-index.mjs` 生成（`--check` 只核对），不要手改；脚本在装了 DSH 的机器上会用 DSH 自己的
+  `parseMarketIndex` 校验。Git 索引里的图标只能内联或用 https 绝对地址，所以 `market/icon.svg` 内联成 data URL（≤32 KiB）。
+  `repository` 不写 `directory`：写成本包目录时 DSH 会跳过仓库 README，而 `dsh-web/` 里没有 README。
+- **`engines.dsh` 决定能不能装、能不能启动**：DSH 安装时和每次启动时都按它检查（semver，`includePrerelease`），
+  不符合就拒载，除非玩家给这个确切版本开例外。现在是 `>=0.2.2-rc.5 <0.4.0`；DSH 出 0.4 前要先在新版上跑通再放宽。
+  DSH 升级可能改配置字段名（0.3.0-rc.2 把模型的 `imageMaxBytes` 改成 `imageTargetBytes`，旧名让 DeepSeek 适配器起不来，
+  所有提问报 `no adapter registered for provider "deepseek-official"`），升级后先用 `--dump-config-schema` 核对 `cordis.patch.yml` 里的各行。
 
 ## 买卖行情和买卖时段（`wow_flip_market`，0.5.7）
 

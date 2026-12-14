@@ -18,10 +18,14 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
 
 ## 安装
 
-需要：Windows、《魔兽世界：无限》、[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh)（`dsh web`，配好 DeepSeek 账号）、Git。
+需要：Windows、《魔兽世界：无限》、[DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) 0.2.2-rc.5 到 0.3.x（`dsh web`，配好 DeepSeek 账号）、Git。
 
-1. **装 DSH 插件**：打开 `dsh web` → 侧栏 **插件** → 安装，填[最新 GitHub Release](https://github.com/robeson1010/dsh-wow-bridge/releases/latest)里的安装地址
-   （形如 `git+https://github.com/…/dsh-wow-bridge.git#<提交号>&path:/dsh-web`，要带完整提交号，以后才能自动升级）。
+1. **装 DSH 插件**，两种方法任选：
+   - **从插件索引装**（DSH 0.3 起）：打开 `dsh web` → 侧栏 **插件** → **实验性插件** 里打开 **自定义插件索引**，
+     出现 **发现** 标签页后点 **添加索引源**，填 `https://github.com/robeson1010/dsh-wow-bridge`，找到 **魔兽世界 [DSH] 频道** 点 **安装**。
+     以后有新版本，「发现」里也会显示“有新版本”。
+   - **填安装地址**：侧栏 **插件** → 安装，填[最新 GitHub Release](https://github.com/robeson1010/dsh-wow-bridge/releases/latest)里的安装地址
+     （形如 `git+https://github.com/…/dsh-wow-bridge.git#<提交号>&path:/dsh-web`，要带完整提交号，以后才能自动升级）。
 2. **在设置页里设置**：DSH 的 **设置 › 魔兽世界**（和“通用 / 模型 / 插件”同一级；插件页里本插件的详情也有同一页）：
    - **服务器和阵营**：欧服、美服或国服，以及规则集（PvP / PvE / RP …）；阵营选“按角色自动”、部落或联盟。
    - **游戏目录**：一般会自动找到；找不到就点“选择文件夹…”或填路径（`World of Warcraft` 或里面的 `_forever_` 都行）。
@@ -144,7 +148,10 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
 - 开发时可以把本地目录直接链接进 DSH：`node <npm>\@deepseek-ai\dsh\lib\bin.js plugin --profile web add <本目录>\dsh-web`
   （卸载：`... plugin --profile web remove @local/dsh-wow-bridge`）。链接装的版本不会自动升级。
 - 改了 `dsh-web/` 里的代码后要重启 dsh web（热重载不看这些源文件）。改游戏插件就改 `dsh-web/addon/DSHChat/`：插件会把它同步进游戏目录。
-- 发版：改 `dsh-web/package.json` 和 `DSHChat.toc` 的版本号，推到 `main`；已安装的插件 6 小时内发现并升级。
+- 发版：改 `dsh-web/package.json` 和 `DSHChat.toc` 的版本号并提交，打标签 `vX.Y.Z`，运行 `node tools/update-index.mjs`
+  更新插件索引 `index.json` 并提交，再把 `main` 和标签推上去；已安装的插件 6 小时内发现并升级。
+- 插件索引：仓库根目录的 `index.json`（DSH「发现」页读默认分支上的这个文件），由 `tools/update-index.mjs` 从 `v*` 标签生成，
+  图标是 `market/icon.svg`（内联进索引）。不要手改 `index.json`。
 
 ## 日志
 
