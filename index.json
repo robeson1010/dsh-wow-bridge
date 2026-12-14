@@ -1,0 +1,149 @@
+{
+  "format": 1,
+  "title": {
+    "en": "WoW Forever plugins by 加拿大雨姐",
+    "zh": "魔兽世界：无限 插件（加拿大雨姐）"
+  },
+  "description": {
+    "en": "DSH plugins for World of Warcraft Forever.",
+    "zh": "《魔兽世界：无限》的 DSH 插件。"
+  },
+  "plugins": [
+    {
+      "name": "@local/dsh-wow-bridge",
+      "title": {
+        "en": "WoW Forever [DSH] chat",
+        "zh": "魔兽世界 [DSH] 频道"
+      },
+      "description": {
+        "en": "Ask your DSH from the World of Warcraft Forever chat box: answers, translation, auction prices and buy/sell picks (EU/US: wowauctions and Forever AH; CN: wuxianwow), map pins and shopping lists. Installs the DSHChat game addon and a silent voice from its settings page.",
+        "zh": "《魔兽世界：无限》游戏内 [DSH] 频道：提问、翻译、行情和买卖时段（欧服/美服 wowauctions 与 Forever AH，国服 无限图鉴）、地图标记、采购清单；带游戏插件、静音语音和设置页"
+      },
+      "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+CiAgPGRlZnM+CiAgICA8bGluZWFyR3JhZGllbnQgaWQ9ImJnIiB4MT0iMCIgeTE9IjAiIHgyPSIwIiB5Mj0iMSI+CiAgICAgIDxzdG9wIG9mZnNldD0iMCIgc3RvcC1jb2xvcj0iIzJiM2Y3MyIvPgogICAgICA8c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMxNDFkMzgiLz4KICAgIDwvbGluZWFyR3JhZGllbnQ+CiAgPC9kZWZzPgogIDxyZWN0IHdpZHRoPSI2NCIgaGVpZ2h0PSI2NCIgcng9IjE0IiBmaWxsPSJ1cmwoI2JnKSIvPgogIDxwYXRoIGQ9Ik0xNCAxNWgzNmE2IDYgMCAwIDEgNiA2djE4YTYgNiAwIDAgMS02IDZIMzBsLTEwIDh2LThoLTZhNiA2IDAgMCAxLTYtNlYyMWE2IDYgMCAwIDEgNi02eiIgZmlsbD0iI2YyYzE0ZSIvPgogIDxnIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzE0MWQzOCIgc3Ryb2tlLXdpZHRoPSIzLjQiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI+CiAgICA8cGF0aCBkPSJNMTUuNSAyMy41djEzaDMuNWM0LjIgMCA2LjYtMi41IDYuNi02LjVzLTIuNC02LjUtNi42LTYuNXoiLz4KICAgIDxwYXRoIGQ9Ik0zOC42IDI1LjZjLS44LTEuNS0yLjMtMi4zLTQuMS0yLjMtMi41IDAtNC4yIDEuMy00LjIgMy4zIDAgNC43IDkgMi41IDkgNy4zIDAgMi4xLTEuOCAzLjctNC42IDMuNy0yIDAtMy43LS45LTQuNy0yLjYiLz4KICAgIDxwYXRoIGQ9Ik00My41IDIzLjV2MTNNNTEgMjMuNXYxM000My41IDMwaDcuNSIvPgogIDwvZz4KPC9zdmc+Cg==",
+      "author": "加拿大雨姐",
+      "homepage": "https://github.com/robeson1010/dsh-wow-bridge#readme",
+      "repository": {
+        "url": "https://github.com/robeson1010/dsh-wow-bridge"
+      },
+      "versions": [
+        {
+          "version": "0.5.10",
+          "publishTimestamp": 1797241843,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "7290c23bb05d44aa5a59705fb741357c12759001",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.4.0"
+          }
+        },
+        {
+          "version": "0.5.9",
+          "publishTimestamp": 1796730561,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "e82fd7970dc9fbf0ac41d74f9cb5b7e612a635a1",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.8",
+          "publishTimestamp": 1796034257,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "df60810e409d4f07a8f65f1132b92d0e436f15f1",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.7",
+          "publishTimestamp": 1795862800,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "c43d78a5edd93f3a3ca085025afcb165fa9dc6c7",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.6",
+          "publishTimestamp": 1795625629,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "0f479ed5a887a5f25f550d2c1e5a83c4465b969a",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.4",
+          "publishTimestamp": 1795512262,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "9535c3359c73c48a4078b5d105ae8398d46f7d00",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.3",
+          "publishTimestamp": 1795478408,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "b0f74a57bc50c60adf0a00f04c0aaedb8f8ca015",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.2",
+          "publishTimestamp": 1795447526,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "05d972212c3e31709cb0bf2e726fa2360bfca9a5",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        },
+        {
+          "version": "0.5.1",
+          "publishTimestamp": 1795393242,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "9761df0ce7560a61f31b97448c8e154599485a88",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.3.0"
+          }
+        }
+      ]
+    }
+  ]
+}
