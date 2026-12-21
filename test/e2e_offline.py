@@ -1058,6 +1058,17 @@ def main():
         h.g.MAX_FAVS = None
         g.SlashCmdList[b'DSHC'](b'fav')
         assert any(f'/dshc fav on 把 {n} 种常用物品加进拍卖行收藏' in l and f'DSH 加的 {n - 12} 个' in l for l in h.client.chat), h.client.chat
+        # an older, longer list (0.5.10 had 80 items): a favorite DSH added that the list has since dropped is taken back
+        # on the next fav on / click; the player's own favorites (99999, 55555) stay
+        assert 4306 not in watch_ids
+        h.lua.execute(b'FAVS[4306] = true DSHChatDB.ah.added[4306] = true FAVS[55555] = true')
+        h.client.chat.clear()
+        g.SlashCmdList[b'DSHC'](b'fav on')
+        run(1.5)
+        added = h.g.DSHChatDB.ah.added
+        assert h.g.FAVS[4306] is None and added[4306] is None and h.g.FAVS[99999] and h.g.FAVS[55555], 'the dropped one taken back, the player\'s own stay'
+        assert all(h.g.FAVS[i] for i in watch_ids) and sum(1 for _ in added.keys()) == n - 1, 'the list complete again'
+        assert any('加进收藏 11 种，撤掉不在清单里的 1 个。' in l for l in h.client.chat), h.client.chat
         h.g.AH_FRAME.shown = False
         g.SlashCmdList[b'DSHC'](b'fav on')
         assert any('先打开拍卖行再用' in l for l in h.client.chat)

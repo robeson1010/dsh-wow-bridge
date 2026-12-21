@@ -148,7 +148,7 @@
 
 - 用户要求（2026-11-30）：把常用物品加进拍卖行 favorites；在拍卖行加一个按钮，“点击按钮后，对比这些产品当前的价格是否值得买卖，选出来”，“对比过程走 AI MCP”。
 - 只在玩家点按钮（或 `/dshc fav on|off`）时动：把 `Watchlist.lua` 里缺的物品 `C_AuctionHouse.SetFavoriteItem` 加进收藏（每 0.1 秒 10 个，收藏满了就停），
-  记在 `DSHChatDB.ah.added`，`/dshc fav off` 只撤掉这些；然后走暴雪自己的 `AuctionHouseFrame:QueryAll(AllFavorites)`（“购买”页随之显示这些收藏），
+  记在 `DSHChatDB.ah.added`，`/dshc fav off` 只撤掉这些；加之前先撤掉 DSH 以前加的、清单已经去掉的物品（0.5.12：0.5.11 从 80 种减到 40 种后旧收藏留着，用户指出）；然后走暴雪自己的 `AuctionHouseFrame:QueryAll(AllFavorites)`（“购买”页随之显示这些收藏），
   从 `C_AuctionHouse.GetBrowseResults()` 取清单物品的最低一口价和数量（最多等 8 秒，不全就 `RequestMoreBrowseResults`），用 `Core:AskLive` 随问题发上来（请求里的 `live`）。
   玩家在拍卖行忙（购买确认、弹窗、输入框有焦点：`Core.AuctionHouseBusy`）时不动。C_AuctionHouse 不是受保护函数，购买仍然只在暴雪或 Auctionator 自己的按钮里。
 - 插件端 `lib/liveprices.mjs`：`index.js` 校验 `live`（最多 200 项，数字范围），连同设置页的服务器和阵营存到 `<dataDir>/ah-live.json`（只留最新一份），提示词里只说“读到了 N 种现价”，不放价格。

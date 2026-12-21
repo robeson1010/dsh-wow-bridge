@@ -2,7 +2,8 @@
 -- holds Blizzard's and Auctionator's tabs, and the player frame often sits right below it). One click:
 --  1. adds the common items of the watchlist (Watchlist.lua, the same list as dsh-web/watchlist.js) to the AH
 --     favorites: Blizzard's star list, which the Buy tab shows first when the AH opens. Only the missing ones are
---     added, and they are remembered (DSHChatDB.ah.added) so /dshc fav off takes back only ours;
+--     added, and they are remembered (DSHChatDB.ah.added) so /dshc fav off takes back only ours; ones we added
+--     earlier that the list has since dropped are taken back first;
 --  2. runs Blizzard's own favorites search (AuctionHouseFrame:QueryAll), so the Buy tab lists those items with their
 --     live prices, and reads the same results (C_AuctionHouse.GetBrowseResults: lowest buyout and quantity per item);
 --  3. asks DSH with those live prices attached. DSH's wow_flip_market compares them with the online reference prices
@@ -51,27 +52,35 @@ local function Full()
 	return ok and yes == true
 end
 
--- adds (on = true) the missing watchlist items, or removes (on = false) the ones this addon added, ADD_BATCH per
--- step; done(changed, full) when finished
+-- on = true: first takes back the favorites this addon added that the watchlist no longer has (a new, shorter list:
+-- 0.5.11 went from 80 to 40 items; it frees room too), then adds the missing watchlist items. on = false: removes all
+-- the ones this addon added. ADD_BATCH changes per step; done(added, full, removed) when finished. The player's own
+-- favorites are never touched: only ids in db.added are removed.
 local function SetFavorites(on, done)
-	local todo = {}
+	local todo = {}   -- { id, star }
+	local ours = {}
+	for id in pairs(db.added) do ours[#ours + 1] = id end
+	table.sort(ours)
 	if on then
-		for _, id in ipairs(Watch()) do if not IsFavorite(id) then todo[#todo + 1] = id end end
+		local watch = {}
+		for _, id in ipairs(Watch()) do watch[id] = true end
+		for _, id in ipairs(ours) do if not watch[id] then todo[#todo + 1] = { id, false } end end
+		for _, id in ipairs(Watch()) do if not IsFavorite(id) then todo[#todo + 1] = { id, true } end end
 	else
-		for id in pairs(db.added) do todo[#todo + 1] = id end
-		table.sort(todo)
+		for _, id in ipairs(ours) do todo[#todo + 1] = { id, false } end
 	end
-	local i, changed, full = 0, 0, false
+	local i, added, removed, full = 0, 0, 0, false
 	local function step()
 		for _ = 1, ADD_BATCH do
 			i = i + 1
-			local id = todo[i]
-			if not id then return done(changed, full) end
-			if on and Full() then full = true return done(changed, full) end
+			local job = todo[i]
+			if not job then return done(added, full, removed) end
+			local id, star = job[1], job[2]
+			if star and Full() then full = true return done(added, full, removed) end
 			local key = Key(id)
-			if key and pcall(C_AuctionHouse.SetFavoriteItem, key, on) then
-				changed = changed + 1
-				db.added[id] = on or nil
+			if key and pcall(C_AuctionHouse.SetFavoriteItem, key, star) then
+				if star then added = added + 1 else removed = removed + 1 end
+				db.added[id] = star or nil
 			end
 		end
 		C_Timer.After(ADD_GAP, step)
@@ -138,7 +147,8 @@ function AuctionPanel.Click()
 	if not FavoritesReady() then return Core.Say("拍卖行收藏暂时不可用，过几秒再点。") end
 	if #Watch() == 0 then return Core.Say("没有常用物品清单（Watchlist.lua 没加载：完整退出游戏再进）。") end
 	SetBusy(true)
-	SetFavorites(true, function(added, full)
+	SetFavorites(true, function(added, full, removed)
+		if removed > 0 then Core.Say(("已撤掉 %d 个 DSH 以前加的、已不在常用物品清单里的收藏。"):format(removed)) end
 		if added > 0 then Core.Say(("已把 %d 种常用物品加进拍卖行收藏（/dshc fav off 可以撤掉）。"):format(added)) end
 		if full then Core.Say("拍卖行收藏满了，有些常用物品没加进去：删掉几个不用的收藏再点。") end
 		ReadPrices(function(items, why)
@@ -200,8 +210,9 @@ Core.commands.fav = function(rest)
 	end
 	if not (Core.AuctionHouseShown() and FavoritesReady()) then return Core.Say("先打开拍卖行再用。") end
 	if busy then return Core.Say("正在读拍卖行价格，稍等。") end
-	SetFavorites(arg == "on", function(changed, full)
-		Core.Say(arg == "on" and ("加进收藏 %d 种%s。"):format(changed, full and "（收藏满了，没加完）" or "")
-			or ("撤掉了 DSH 加的 %d 个收藏。"):format(changed))
+	SetFavorites(arg == "on", function(added, full, removed)
+		Core.Say(arg == "on" and ("加进收藏 %d 种%s%s。"):format(added, full and "（收藏满了，没加完）" or "",
+				removed > 0 and ("，撤掉不在清单里的 %d 个"):format(removed) or "")
+			or ("撤掉了 DSH 加的 %d 个收藏。"):format(removed))
 	end)
 end
