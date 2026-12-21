@@ -1,4 +1,5 @@
-// node tools/update-watchlist.mjs [region] [size]     (defaults: eu 80)
+// node tools/update-watchlist.mjs [region] [size]     (defaults: eu 40)
+// node tools/update-watchlist.mjs eu 40 --rerank  (skip the sorted pages: re-rank the current list, one request)
 // node tools/update-watchlist.mjs --lua                (only rewrite the addon's copy from dsh-web/watchlist.js)
 // Rebuilds dsh-web/watchlist.js: the common items with the largest turnover, which wow_flip_market judges on every
 // question, and its copy for the game addon, dsh-web/addon/DSHChat/Watchlist.lua (the AH button adds these items to
@@ -11,7 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeApi, housesUrl, IDS_MAX } from '../dsh-web/foreverah.js';
+import { makeApi, housesUrl, watchUrl, IDS_MAX } from '../dsh-web/foreverah.js';
+import { WATCH_IDS } from '../dsh-web/watchlist.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JS_FILE = path.join(ROOT, 'dsh-web', 'watchlist.js');
@@ -42,7 +44,7 @@ if (process.argv[2] === '--lua') {
 }
 
 const region = process.argv[2] || 'eu';
-const size = Math.min(IDS_MAX, Math.max(10, Number(process.argv[3]) || 80));
+const size = Math.min(IDS_MAX, Math.max(10, Number(process.argv[3]) || 40));
 const CLASSES = new Set([0, 1, 7]);   // Consumable, Container, Trade Goods
 const PAGES = [0, 100, 200, 300];
 const MIN_DAYS = 14, MIN_SOLD = 1000, MIN_LISTINGS = 100;   // region-wide
@@ -51,12 +53,36 @@ const api = makeApi();
 const houses = await api(housesUrl());
 const all = houses.find((h) => h.region === region && h.house_type === 'unified');
 if (!all) throw new Error(`no pooled house for region ${region}`);
-const rows = new Map();
-for (const sort of ['quantity', 'listings']) {
-  for (const offset of PAGES) {
-    const page = await api(`https://forever-ah.com/v1/houses/${all.house_key}/market?sort=${sort}&order=desc&window=24&limit=100&offset=${offset}`);
-    for (const r of page.rows ?? []) rows.set(r.item.item_id, r);
+// The sorted market pages are slow (15-20 s) and, while the site is busy, often answer 500 "internal error" for a
+// while (2026-12-21); the same page works a little later. The runtime api retries only 502-504, so retry here.
+async function readPage(url) {
+  for (let i = 1; ; i++) {
+    try { return await api(url); } catch (e) {
+      if (i >= 5) throw e;
+      console.log(`  try ${i} failed (${e.message.slice(0, 40)}…), again in ${10 * i} s`);
+      await new Promise((r) => setTimeout(r, 10000 * i));
+    }
   }
+}
+const rows = new Map();
+let from = 'whole market';
+try {
+  if (process.argv.includes('--rerank')) throw new Error('--rerank asked for');
+  for (const sort of ['quantity', 'listings']) {
+    for (const offset of PAGES) {
+      const page = await readPage(`https://forever-ah.com/v1/houses/${all.house_key}/market?sort=${sort}&order=desc&window=24&limit=100&offset=${offset}`);
+      for (const r of page.rows ?? []) rows.set(r.item.item_id, r);
+    }
+  }
+} catch (e) {
+  // Fallback (2026-12-21: the sorted pages failed for over half an hour while ids= lookups worked): re-rank the
+  // current list, itself the top items by the same measure, with today's numbers in one request. It finds no new items.
+  if (size > WATCH_IDS.length) throw e;
+  console.log(`sorted market pages failed (${e.message.slice(0, 40)}…): re-ranking the current ${WATCH_IDS.length} items instead`);
+  rows.clear();
+  const page = await readPage(watchUrl(all.house_key, WATCH_IDS));
+  for (const r of page.rows ?? []) rows.set(r.item.item_id, r);
+  from = `current list of ${WATCH_IDS.length}`;
 }
 const gold = (r) => r.stats.sold_per_day * r.stats.market_value;
 const kept = [...rows.values()]
@@ -81,5 +107,5 @@ const lines = [
   '',
 ];
 fs.writeFileSync(JS_FILE, lines.join('\n'));
-console.log(`wrote ${kept.length} items to ${JS_FILE} (from ${rows.size} candidates, region ${region})`);
+console.log(`wrote ${kept.length} items to ${JS_FILE} (from ${rows.size} candidates of the ${from}, region ${region})`);
 writeLua(kept.map((r) => [r.item.item_id, r.item.name]), date);

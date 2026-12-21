@@ -980,8 +980,9 @@ def main():
         run(0.1)
         assert h.g.AH_BUTTONS()[0] == 1, 'one button only'
         watch_ids = list(h.ns.Watchlist.ids.values())
-        assert len(watch_ids) == 80 and watch_ids[0] == 12360, watch_ids[:3]
-        # one click: the 79 missing items become favorites (the player's own stay), then Blizzard's favorites search
+        n = len(watch_ids)   # the generated list (40 since 2026-12-21); 12360 is on it, the others follow its length
+        assert 40 <= n <= 100 and watch_ids[0] == 12360, watch_ids[:3]
+        # one click: the n - 1 missing items become favorites (the player's own stay), then Blizzard's favorites search
         h.client.chat.clear()
         h.g.BROWSE = h.lua.eval('''{
           { itemKey = { itemID = 12360 }, minPrice = 371847, totalQuantity = 288 },
@@ -994,25 +995,25 @@ def main():
         ah_btn.scripts[b'OnClick'](ah_btn)
         assert ah_btn.text.decode('utf-8') == '正在读价格…', ah_btn.text
         run(1.5)
-        assert h.g.SET_CALLS == 79 and all(h.g.FAVS[i] for i in watch_ids) and h.g.FAVS[99999], 'the 79 missing ones added, nothing else touched'
+        assert h.g.SET_CALLS == n - 1 and all(h.g.FAVS[i] for i in watch_ids) and h.g.FAVS[99999], 'the n - 1 missing ones added, nothing else touched'
         added = h.g.DSHChatDB.ah.added
-        assert sum(1 for _ in added.keys()) == 79 and added[12360] is None, 'only the added ones are remembered'
+        assert sum(1 for _ in added.keys()) == n - 1 and added[12360] is None, 'only the added ones are remembered'
         assert h.g.QUERIES == 1 and h.g.LAST_CTX == 7 and h.g.DIRECT == 0, "Blizzard's own favorites search"
-        assert any('已把 79 种常用物品加进拍卖行收藏' in l for l in h.client.chat), h.client.chat
+        assert any(f'已把 {n - 1} 种常用物品加进拍卖行收藏' in l for l in h.client.chat), h.client.chat
         assert len(h.client.spoken) == spoken_before, 'nothing sent before the results arrive'
         # the results arrive: the watchlist items among them go up with the question (not the other favorite, not a 0 price)
         ev = next(f for f in h.g.FRAMES.values() if f.events and f.events[b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED'])
         ev.scripts[b'OnEvent'](ev, b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
         req = sent_q()
         assert req['type'] == 'ask' and req['q'] == '买卖行情（拍卖行现价）：清单里常用物品的现价我刚在拍卖行读好了，现在最值得买和最值得卖的是什么？', req['q']
-        assert req['live'] == {'items': [[12360, 371847, 288], [8170, 1846, 10670]], 'listed': 80}, req['live']
+        assert req['live'] == {'items': [[12360, 371847, 288], [8170, 1846, 10670]], 'listed': n}, req['live']
         assert ah_btn.text.decode('utf-8') == 'DSH 买卖' and any('读到 2 种常用物品的现价' in l for l in h.client.chat), h.client.chat
         assert any('[DSH] 你：' in l and '买卖行情（拍卖行现价）' in l for l in h.client.chat), 'the question is shown in chat'
         # more pages: asked for, then read; the timeout reads whatever is there
         h.g.FULL = False
         ah_btn.scripts[b'OnClick'](ah_btn)
         run(0.2)
-        assert h.g.SET_CALLS == 79 and h.g.QUERIES == 2, 'nothing more to add'
+        assert h.g.SET_CALLS == n - 1 and h.g.QUERIES == 2, 'nothing more to add'
         ev.scripts[b'OnEvent'](ev, b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
         assert h.g.MORE == 1 and len(h.client.spoken) == spoken_before, 'not full yet: more requested, nothing sent'
         run(8.5)
@@ -1049,14 +1050,14 @@ def main():
         g.SlashCmdList[b'DSHC'](b'fav off')
         run(1.5)
         assert h.g.FAVS[12360] and h.g.FAVS[99999] and not any(h.g.FAVS[i] for i in watch_ids[1:]), 'the player\'s own stay'
-        assert sum(1 for _ in h.g.DSHChatDB.ah.added.keys()) == 0 and any('撤掉了 DSH 加的 79 个收藏' in l for l in h.client.chat), h.client.chat
-        h.g.MAX_FAVS = 50
+        assert sum(1 for _ in h.g.DSHChatDB.ah.added.keys()) == 0 and any(f'撤掉了 DSH 加的 {n - 1} 个收藏' in l for l in h.client.chat), h.client.chat
+        h.g.MAX_FAVS = n - 10   # full before the list is done: 2 favorites stay (12360 and 99999), n - 12 added
         g.SlashCmdList[b'DSHC'](b'fav on')
         run(1.5)
-        assert sum(1 for _ in h.g.FAVS.keys()) == 50 and any('加进收藏 48 种（收藏满了，没加完）' in l for l in h.client.chat), h.client.chat
+        assert sum(1 for _ in h.g.FAVS.keys()) == n - 10 and any(f'加进收藏 {n - 12} 种（收藏满了，没加完）' in l for l in h.client.chat), h.client.chat
         h.g.MAX_FAVS = None
         g.SlashCmdList[b'DSHC'](b'fav')
-        assert any('/dshc fav on 把 80 种常用物品加进拍卖行收藏' in l and 'DSH 加的 48 个' in l for l in h.client.chat), h.client.chat
+        assert any(f'/dshc fav on 把 {n} 种常用物品加进拍卖行收藏' in l and f'DSH 加的 {n - 12} 个' in l for l in h.client.chat), h.client.chat
         h.g.AH_FRAME.shown = False
         g.SlashCmdList[b'DSHC'](b'fav on')
         assert any('先打开拍卖行再用' in l for l in h.client.chat)
