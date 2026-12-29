@@ -27,6 +27,19 @@
       },
       "versions": [
         {
+          "version": "0.6.1",
+          "publishTimestamp": 1798580225,
+          "source": {
+            "type": "git",
+            "url": "https://github.com/robeson1010/dsh-wow-bridge",
+            "commit": "8cc9a20ab51cbd8b1389bc770febe0bd2141fb05",
+            "path": "dsh-web"
+          },
+          "engines": {
+            "dsh": ">=0.2.2-rc.5 <0.5.0"
+          }
+        },
+        {
           "version": "0.6.0",
           "publishTimestamp": 1798576622,
           "source": {
