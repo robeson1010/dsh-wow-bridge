@@ -16,7 +16,7 @@ const { housesUrl, watchUrl, auctionsUrl, netOf, ROI_NEAR, flipMarketText, rank 
 const { itemMarketText, craftProfitText, shownReagentIds, soldText } = await import('../dsh-web/wowauctions.js');
 const { withCredit } = await import('../dsh-web/lib/answer.mjs');
 const { WATCH_IDS } = await import('../dsh-web/watchlist.js');
-const { CONSUMABLES, CONSUMABLE_IDS } = await import('../dsh-web/consumables.js');
+const { CONSUMABLES, CONSUMABLE_IDS, WATCH_SKIP } = await import('../dsh-web/consumables.js');
 const { splitText } = await import('../dsh-web/lib/fontmail.mjs');
 const { tools } = await import('../dsh-web/wowf-market-tools.js');
 
@@ -123,9 +123,11 @@ assert.deepEqual(shownReagentIds(cPage, sold), [31, 32, 33]);
 assert.throws(() => craftPageOf(cHouse, recipes, 'cooking'), /没有这个专业的配方/);
 
 // ---- the watch ----
-const ALL = [...new Set([...WATCH_IDS, ...CONSUMABLE_IDS])];
+const ALL = [...new Set([...WATCH_IDS.filter((id) => id !== 14047), ...CONSUMABLE_IDS])];
+assert.deepEqual(WATCH_SKIP, [14047], 'Runecloth costs less than 10 silver');
+assert.ok(watchIds([14047]).includes(14047) && ![3464, 18042, 6450].some((id) => ALL.includes(id)), 'unless the player asks for it; no arrows, no cheap bandages');
 assert.ok(CONSUMABLE_IDS.length >= 100 && new Set(CONSUMABLE_IDS).size === CONSUMABLE_IDS.length && CONSUMABLES.every(([id, n]) => Number.isInteger(id) && id > 0 && typeof n === 'string' && n));
-assert.ok([13512, 13511, 13510, 20750, 20747, 12404, 13452].every((id) => CONSUMABLE_IDS.includes(id)), 'flasks, oils, stones, elixirs are on it');
+assert.ok([13512, 13511, 13510, 20750, 20747, 13452].every((id) => CONSUMABLE_IDS.includes(id)), 'flasks, oils, stones, elixirs are on it');
 assert.deepEqual(watchIds(['x', -1, 2.5, WATCH_IDS[0], 999999]), [...ALL, 999999], 'only item ids, no doubles');
 assert.equal(watchIds(Array.from({ length: 500 }, (_, i) => 500000 + i)).length, ALL.length + 20);
 assert.equal(watchIds('nonsense').length, ALL.length);

@@ -21,7 +21,7 @@ import {
   HOUSE_IDS, AH_CUT, ROI_NEAR, FALLING_PCT, MIN_SOLD, MIN_DAYS, IDS_MAX, netOf, assess, houseKey, housesUrl, watchUrl, retryAfterMs,
 } from './foreverah.js';
 import { WATCH_IDS } from './watchlist.js';
-import { CONSUMABLE_IDS } from './consumables.js';
+import { CONSUMABLE_IDS, WATCH_SKIP } from './consumables.js';
 import { marketIndex, indexPacket } from './marketindex.js';
 
 const BASE = 'https://umbralmarket.com/api/forever/v1';
@@ -205,10 +205,10 @@ const moreOf = (e) => [e.sold, e.avg14, Math.max(e.avg14, e.long ?? 0), e.chg7, 
 const fail = (why) => `E1;${why}`;
 const houseName = (server) => `${server.label ?? ''} ${server.faction === 'Alliance' ? '联盟' : '部落'}`.trim();
 
-// what the watch reads: the common items, the consumables and the player's own (untrusted: from the game)
+// what the watch reads: the common items but the cheapest, the consumables and the player's own (untrusted: from the game)
 export function watchIds(extra) {
   const more = (Array.isArray(extra) ? extra : []).filter((x) => Number.isInteger(x) && x > 0 && x < 10000000).slice(0, EXTRA_MAX);
-  return [...new Set([...WATCH_IDS, ...CONSUMABLE_IDS, ...more])];
+  return [...new Set([...WATCH_IDS.filter((id) => !WATCH_SKIP.includes(id)), ...CONSUMABLE_IDS, ...more])];
 }
 
 // The answer to a "watch" request. server: serverInfo() (lib/settings.mjs); umbral: makeUmbral(); foreverAh: makeApi().

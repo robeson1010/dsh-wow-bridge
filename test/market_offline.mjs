@@ -542,10 +542,11 @@ fs.rmSync(timesDir, { recursive: true, force: true });
 // ---- the game's live AH prices (the addon's "DSH 买卖" button; dsh-web/lib/liveprices.mjs) ----
 // the addon's copy of the list is the same list
 const luaList = fs.readFileSync(path.join(HERE, '..', 'dsh-web', 'addon', 'DSHChat', 'Watchlist.lua'), 'utf8');
-const { CONSUMABLE_IDS } = await import('../dsh-web/consumables.js');
+const { CONSUMABLE_IDS, WATCH_SKIP } = await import('../dsh-web/consumables.js');
 const luaIds = (part) => [...part.matchAll(/^\t\t(\d+),/gm)].map((m) => Number(m[1])), cutAt = luaList.indexOf('\tconsumables = {');
 assert.deepEqual(luaIds(luaList.slice(0, cutAt)), WATCH_IDS, 'Watchlist.lua = watchlist.js');
 assert.deepEqual(luaIds(luaList.slice(cutAt)), CONSUMABLE_IDS, 'and consumables.js');
+assert.ok(luaList.includes(`\tskip = { ${WATCH_SKIP.map((id) => `[${id}] = true, `).join('')}},`));
 assert.ok(luaList.includes(`date = "${WATCHLIST_DATE}"`));
 // what the game sends is checked
 const LNOW = Date.parse('2026-11-30T12:00:00Z');

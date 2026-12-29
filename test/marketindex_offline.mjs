@@ -125,7 +125,7 @@ assert.ok(young.includes('能用的天数还不够') && young.includes('近 20 �
 const P = indexPacket(I, '欧服 PvP 部落', NOW), L = P.split('\n');
 assert.equal(L.splice(1, 1)[0], 'H;欧服 PvP 部落');
 assert.equal(L[0], `I1;${Math.floor(I.asOf)};${I.days[0]}`);
-assert.ok(L[1].startsWith('G;常用物品;40;1000,') && L[1].split(';')[3].split(',').length === SHOW_DAYS && L[2].startsWith('G;消耗品;169;1000,'), P);
+assert.ok(L[1].startsWith('G;常用物品;40;1000,') && L[1].split(';')[3].split(',').length === SHOW_DAYS && L[2].startsWith('G;消耗品;128;1000,'), P);
 assert.ok(/^W;常用物品;1;(-?\d+,){6}-?\d+$/.test(L[3]) && L[4].startsWith('W;消耗品;1;') && L.slice(5).every((l) => l.startsWith('T;')) && L.length >= 9, P);
 assert.ok(Buffer.byteLength(P) < 4000, 'one mail slot');
 { // the window shows two groups: no advice from a third one

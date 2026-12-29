@@ -151,13 +151,14 @@ function AuctionPanel.Click()
 		if removed > 0 then Core.Say(("已撤掉 %d 个 DSH 以前加的、已不在常用物品清单里的收藏。"):format(removed)) end
 		if added > 0 then Core.Say(("已把 %d 种常用物品加进拍卖行收藏（/dshc fav off 可以撤掉）。"):format(added)) end
 		if full then Core.Say("拍卖行收藏满了，有些常用物品没加进去：删掉几个不用的收藏再点。") end
-		ReadPrices(function(items, why)
+		local function read() ReadPrices(function(items, why)
 			SetBusy(false)
 			if why == "closed" then return Core.Say("拍卖行关了，价格没读完。") end
 			if not items or #items == 0 then return Core.Say("没读到收藏物品的价格（拍卖行没回结果），过一会儿再点。") end
 			Core.Say(("读到 %d 种常用物品的现价，交给 DSH 对比……"):format(#items))
 			Core:AskLive(QUESTION, { items = items, listed = #Watch() })
-		end)
+		end) end
+		if ns.Scanner then ns.Scanner.Before(read) else read() end
 	end)
 end
 

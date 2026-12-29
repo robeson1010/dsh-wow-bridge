@@ -1,19 +1,21 @@
 -- The AH watch: a "DSH 盯盘" button next to "DSH 买卖". One click starts it, another click (or closing the panel or the
--- auction house) stops it; it never starts on its own. While it runs, every 30 seconds or so:
+-- auction house) stops it; it never starts on its own. While it runs, every 15 seconds or so:
 --  1. one batch search (C_AuctionHouse.SearchForItemKeys) reads the lowest price and quantity of the watchlist items and
 --     of the ones the player added (/dshc scan add);
 --  2. each price is compared here, in Lua, with the most to pay for that item. Those lines come from the DSH plugin
 --     (dsh-web/umbral.js, request type "watch"): asked once an hour, answered without any AI;
 --  3. for the few items at or under their line the price tiers are read (one SendSearchQuery each) to count how many
---     units are really cheap; a find worth it goes to the chat with a sound, once.
+--     units are really cheap; a find worth it goes to the chat with a sound, once. Such a find is read again every few
+--     seconds (Oldest), so that its button goes when the lot is gone.
 -- The batch search leaves out items whose data the client has not loaded yet (seen 2026-12-29: 28 of 40, all twelve
 -- missing ones new on the list). So their data is loaded before the first round, and what a round still leaves out is
 -- searched one by one (SOLOS a round).
 -- The watch itself only reads. The one thing it can buy is a find, and only on the player's click on that row's
 -- [买 N 个] button (Buy): the server is asked for the total of those N units, and only a total no higher than the one
 -- the button stood for is paid at once. A dearer one (still under the most to pay) or a lot over ONE_CLICK needs a
--- second click; over the most to pay, or when the lot would bring no more than MIN_PROFIT, it is dropped. Nothing is posted or favorited; a click on a row opens Blizzard's
--- own buy page.
+-- second click; over the most to pay, or when the lot would bring no more than MIN_PROFIT, it is dropped. Nothing is
+-- posted or favorited; a click on a row opens Blizzard's own buy page, on the sell page (卖) it puts the item from the
+-- bags into Blizzard's sell page (Sell).
 -- It gives way to the player: no search while something is being bought, posted or typed, or within QUIET seconds of
 -- a search of the player's (or of another addon's), or while a buy page is open. A batch search shares its result list
 -- with the Buy tab, so the Buy tab is kept from redrawing during ours (Mute).
@@ -23,14 +25,18 @@ local Core = ns.Core
 local Scanner = {}
 ns.Scanner = Scanner
 
-local GAP_MIN, GAP_MAX = 25, 35              -- seconds between two rounds
-local QUIET = 45
+local GAP_MIN, GAP_MAX = 12, 18              -- seconds between two rounds
+local QUIET, QUIET_CHECK = 45, 3             -- after a search of the player's: no batch search; not even one item's listings
+local LIVE, LIVE_LATER, LIVE_FAST, LIVE_GAP = 5, 15, 60, 2     -- a lot with a button is read again every 5 s, after a minute
+                                             -- every 15 s; 2 s between two such readings, so the rounds go on
+local LATE = 12                              -- a search given up may still be answered this long
 local ANSWER = 8                             -- seconds to wait for one search
 local FAILS = 3                              -- searches without an answer in a row: stop
 local LINES_EVERY, LINES_RETRY = 3600, 600   -- ask for new lines after an hour; after a failure sooner
 local LINES_OLD = 3 * 3600                   -- older ones are not used
 local LINES_WAIT = 155                       -- Core gives a question up after 150 s
-local CHECKS, RECHECK = 3, 120               -- tier readings a round; an unchanged find is read again after 2 minutes
+local CHECKS, RECHECK, UNREAD = 3, 120, 30   -- tier readings a round; an unchanged find is read again after 2 minutes, one
+                                             -- whose reading got no answer after 30 s
 local LOAD_WAIT = 5                          -- seconds to wait for the items' data before the first round
 local SOLOS, SOLO_EVERY, SOLO_KEEP = 5, 120, 300   -- items the batch left out: searches a round; each again after; shown for
 local MIN_PROFIT = 10000                     -- copper, the whole lot: only a find that brings more is offered and announced
@@ -46,9 +52,12 @@ local HAGGLE, CUT, ROI = 0.05, 0.05, 0.30
 
 local on, run, phase = false, 0, nil         -- phase: nil | "browse" | "check"
 local sentAt, nextAt, foreignAt, checking, holding = 0, 0, nil, nil, nil
-local rounds, fails = 0, 0
+local rounds, fails, misses = 0, 0, 0        -- in a row: batch searches, single ones without an answer
 local lines, linesAt, askAt, askedAt, linesFrom, linesOf, linesHouse, toldHouse   -- id -> { ref, ceiling, cap, sold, usual, high, trend, rate, lo, hi }
 local askedFor                               -- the player's own items the last request was made for
+local selling = nil                          -- { id, label, at }: just put into the sell page, nothing said yet
+local BUY_ERROR, SELL_WAIT, OLD = 3, 3, 30   -- seconds: from an error while paying to the end of it; for the sell page's own
+                                             -- search; a price this old is shown with its age
 local buying = nil                           -- { id, units, cost, max, sell, state = "quote" | "confirm" | "paying", at, total, auto }
 local taken, bought = {}, {}                 -- units bought with the button this session; { at, units } of the last time
 local view, offset, only = "buy", 0, nil     -- only: nil (all) | "use" (consumables) | "rest"
@@ -57,6 +66,8 @@ local batches, batch, answered = {}, nil, false   -- the ids this round still as
 local prices, finds, said, queue = {}, {}, {}, {}
 local solos, soloAt, loadUntil = {}, {}, 0   -- the items to search one by one; when each last was; when not to wait any longer
 local muted, hooked, mine = nil, false, false
+local owed                                   -- until when the answer to a search we gave up may still come
+local nextLive = 0
 local button, panel, listener
 local unnamed = false                        -- a listed item whose name the client is still loading
 
@@ -72,9 +83,10 @@ local function Shown(f) return type(f) == "table" and type(f.IsShown) == "functi
 
 local function Ids()
 	local out, seen, w = {}, {}, ns.Watchlist or {}
-	for _, list in ipairs({ w.ids or {}, w.consumables or {}, Saved().extra }) do
+	for n, list in ipairs({ w.ids or {}, w.consumables or {}, Saved().extra }) do
 		for _, id in ipairs(list) do
-			if not seen[id] then seen[id] = true out[#out + 1] = id end
+			local cheap = n == 1 and w.skip and w.skip[id]     -- the player's own word beats this
+			if not seen[id] and not cheap then seen[id] = true out[#out + 1] = id end
 		end
 	end
 	return out
@@ -154,17 +166,29 @@ Scanner.Judge = Judge
 -- Blizzard's Buy tab redraws from the same events as our search: it does not hear them until ours is done, so the
 -- list the player had there stays.
 local MUTE = { "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }
-local function Unmute()
+-- While a search we gave up may still be answered the tab stays muted, or it would show our items, or our error as its
+-- own ("Internal auction error", seen 2026-12-29). player: a search of theirs is running, the tab needs its results
+-- now; only a failure is kept from it for the rest of that time.
+local Unmute
+local function UnmuteSoon(delay)      -- never inside an event: the tab would still be handed it
+	C_Timer.After(delay or 0, function() if phase ~= "browse" then Unmute() end end)
+end
+function Unmute(player)
 	if not muted then return end
-	local frame, events = muted.frame, muted
+	local frame, events, left = muted.frame, muted, owed and owed - GetTime() or 0
+	if left > 0 and not player then return UnmuteSoon(left) end
 	muted = nil
-	for _, e in ipairs(events) do pcall(frame.RegisterEvent, frame, e) end
+	for _, e in ipairs(events) do
+		if left > 0 and e == "AUCTION_HOUSE_BROWSE_FAILURE" then muted = { frame = frame, theirs = true, e }
+		else pcall(frame.RegisterEvent, frame, e) end
+	end
+	if muted then UnmuteSoon(left) end
 end
 local function Mute()
-	if muted then return end
 	local frame = type(_G.AuctionHouseFrame) == "table" and AuctionHouseFrame.BrowseResultsFrame
 	if type(frame) ~= "table" or type(frame.IsEventRegistered) ~= "function" then return end
-	local events = { frame = frame }
+	local events = muted or { frame = frame }
+	events.theirs = nil
 	for _, e in ipairs(MUTE) do
 		local ok, yes = pcall(frame.IsEventRegistered, frame, e)
 		if ok and yes and pcall(frame.UnregisterEvent, frame, e) then events[#events + 1] = e end
@@ -183,42 +207,45 @@ end
 local function GiveWay()
 	if phase ~= "browse" then return end
 	if batch then table.insert(batches, 1, batch) end
-	phase, batch = nil, nil
+	phase, batch, owed = nil, nil, GetTime() + LATE
 end
 
--- somebody else's search: ours gives way at once
-local function OnForeign()
-	if not on or mine then return end
-	foreignAt = GetTime()
-	Unmute()                              -- also when a purchase had cut our search off
-	GiveWay()
+-- somebody else's search: ours gives way at once. list: it fills the Buy tab, which needs to hear it now, also when a
+-- purchase had cut our search off or the watch was just stopped; one item's listings do not
+local function OnForeign(list)
+	if mine then return end
+	if on then
+		foreignAt = GetTime()
+		GiveWay()
+	end
+	if list then Unmute(true) else UnmuteSoon() end
 end
 -- somebody else's purchase: the quotes carry no item, so ours is dropped. Not cancelled: that would drop theirs.
 local function OnForeignBuy()
 	if not on or mine or not buying or buying.state == "paying" then return end
 	buying = nil
-	C_Timer.After(0, Unmute)
+	UnmuteSoon()
 	Core.Say("没买：你开始了另一笔购买，盯盘这一笔不买了。")
 	Scanner.Refresh(true)
 end
 local function Hook()
 	if hooked then return end
 	hooked = true
-	for _, fn in ipairs({ "SendBrowseQuery", "SearchForFavorites", "SearchForItemKeys", "RequestMoreBrowseResults",
-		"SendSearchQuery", "SendSellSearchQuery" }) do
-		if type(C_AuctionHouse[fn]) == "function" then pcall(hooksecurefunc, C_AuctionHouse, fn, OnForeign) end
+	for fn, list in pairs({ SendBrowseQuery = true, SearchForFavorites = true, SearchForItemKeys = true, RequestMoreBrowseResults = true,
+		SendSearchQuery = false, SendSellSearchQuery = false }) do
+		if type(C_AuctionHouse[fn]) == "function" then pcall(hooksecurefunc, C_AuctionHouse, fn, function() OnForeign(list) end) end
 	end
 	pcall(hooksecurefunc, C_AuctionHouse, "StartCommoditiesPurchase", OnForeignBuy)
 end
 
--- why not to search right now, or nil
-local function Hold(now)
+-- why not to search right now, or nil. one: only one item's listings are to be read, which the Buy tab does not notice
+local function Hold(now, one)
 	if buying then return "正在购买，先不查价" end
 	local sniper = _G.ForeverAuctionSniper
 	if type(sniper) == "table" and type(sniper.Scanner) == "table" and sniper.Scanner.running == true then
 		return "Auction Sniper 正在扫描，停了它再继续"
 	end
-	if foreignAt and now - foreignAt < QUIET then return ("你或别的插件刚搜索过，%d 秒后继续"):format(math.ceil(QUIET - (now - foreignAt))) end
+	if foreignAt and now - foreignAt < (one and QUIET_CHECK or QUIET) then return ("你或别的插件刚搜索过，%d 秒后继续"):format(math.ceil(QUIET - (now - foreignAt))) end
 	if Core.AuctionHouseBusy() then return "你正在购买或输入，先暂停" end
 	if Shown(_G.AuctionHouseMultisellProgressFrame) then return "正在上架，先暂停" end
 	local ah = type(_G.AuctionHouseFrame) == "table" and AuctionHouseFrame or {}
@@ -262,7 +289,7 @@ local function SendRound(now)
 	for _, id in ipairs(batch or {}) do keys[#keys + 1] = Key(id) end
 	if #keys == 0 then return Scanner.Stop("没有常用物品清单（Watchlist.lua 没加载：完整退出游戏再进）。") end
 	Mute()
-	phase, sentAt = "browse", now
+	phase, sentAt, owed = "browse", now, nil
 	local ok, err = Call("SearchForItemKeys", keys, {})
 	if not ok then
 		Core.Say("批量查价出错：" .. Core.Plain(err))
@@ -273,22 +300,26 @@ end
 -- is the running single search for an item the batch left out?
 local function Solo() return phase == "check" and checking and (not prices[checking] or prices[checking].solo) and true or false end
 
-local function Failed(now)
-	C_Timer.After(0, Unmute)
-	if Solo() then                -- one item without an answer: tried again later, the watch goes on
+local function Failed(now, silent)      -- silent: no answer yet, it may still come
+	if silent and phase == "browse" then owed = now + LATE end
+	UnmuteSoon()
+	local solo = Solo()
+	if phase == "check" and checking then
+		local p, f = prices[checking], finds[checking]
+		if f and f.kind == "lot" and not f.missed then f.missed = now      -- one lost answer: the button stays, read again soon
+		else finds[checking] = p and { kind = "unread", at = now, price = p.price, qty = p.qty } or nil end
+	end
+	nextLive = now + 5                    -- the rounds first
+	if solo then                  -- an item the batch leaves out: tried again later, the watch goes on
 		soloAt[checking] = now
 		phase, checking = nil, nil
 		return
 	end
-	if phase == "check" and checking then
-		local p = prices[checking]
-		finds[checking] = p and { kind = "unread", at = now, price = p.price, qty = p.qty } or nil
-	end
+	if phase == "browse" then fails = fails + 1 else misses = misses + 1 end
 	if batch then batches[#batches + 1] = batch end      -- again, after the others
 	phase, checking, batch = nil, nil, nil
 	nextAt = math.max(nextAt, now + 5)
-	fails = fails + 1
-	if fails >= FAILS then Scanner.Stop(("连续 %d 次没读到价格，盯盘停了，过一会儿再点。"):format(FAILS)) end
+	if fails >= FAILS or misses >= FAILS then Scanner.Stop(("连续 %d 次没读到价格，盯盘停了，过一会儿再点。"):format(FAILS)) end
 end
 
 local function OnBrowse()
@@ -301,14 +332,14 @@ local function OnBrowse()
 		local id = type(r) == "table" and type(r.itemKey) == "table" and r.itemKey.itemID
 		if id and want[id] and Usable(r.minPrice) and r.minPrice > 0 and not (got[id] and got[id].price <= r.minPrice) then
 			if not got[id] then n = n + 1 end
-			got[id] = { price = r.minPrice, qty = Usable(r.totalQuantity) and r.totalQuantity or 0, key = r.itemKey, was = prices[id] and prices[id].price }
+			got[id] = { price = r.minPrice, at = GetTime(), qty = Usable(r.totalQuantity) and r.totalQuantity or 0, key = r.itemKey, was = prices[id] and prices[id].price }
 		end
 	end
 	local now = GetTime()
 	if n == 0 and ok and type(results) == "table" and #results > 0 then return end     -- a late echo of another batch: wait on
 	if n == 0 and not answered then return Failed(now) end
-	C_Timer.After(0, Unmute)      -- not inside this event: the Buy tab would still be handed it
-	phase, batch, fails, answered = nil, nil, 0, true
+	UnmuteSoon()
+	phase, batch, fails, misses, answered = nil, nil, 0, 0, true
 	queue = {}
 	for id in pairs(want) do
 		if not got[id] then
@@ -332,7 +363,7 @@ local function OnBrowse()
 		if not p then finds[id] = nil          -- left out this time: `said` stays, its own search may find it again
 		elseif p.solo then f = nil             -- judged by its own search
 		elseif line and p.price <= line.ceiling then
-			if not f or f.price ~= p.price or f.qty ~= p.qty or now - f.at > RECHECK then queue[#queue + 1] = id end
+			if not f or f.price ~= p.price or f.qty ~= p.qty or now - f.at > (f.kind == "unread" and UNREAD or RECHECK) then queue[#queue + 1] = id end
 		else
 			finds[id], said[id] = nil, nil
 		end
@@ -378,14 +409,18 @@ local function Tiers(id, key, ceiling)
 	return out
 end
 
--- the last purchases, for looking into one that went wrong (SavedVariables: written on /reload and on leaving)
+-- the last purchases and the last failed searches, for looking into one that went wrong (SavedVariables: written on
+-- /reload and on leaving)
+local function Keep(name, text)
+	local db = Saved()
+	if type(db[name]) ~= "table" then db[name] = {} end
+	table.insert(db[name], date("%m-%d %H:%M:%S") .. " " .. text)
+	while #db[name] > 20 do table.remove(db[name], 1) end
+end
 local function Record(b, result)
 	pcall(function()                      -- never in the way of the purchase itself
-		local log = Saved().log
-		if type(log) ~= "table" then log = {} Saved().log = log end
-		log[#log + 1] = ("%s item:%d x%d shown %d total %s %s, %.1f s: %s"):format(date("%m-%d %H:%M:%S"), b.id, b.units, b.cost or 0,
-			tostring(b.total), b.auto and "one click" or "confirmed", GetTime() - b.at, result)
-		while #log > 20 do table.remove(log, 1) end
+		Keep("log", ("item:%d x%d shown %d read %.0f s before, total %s %s, %.1f s: %s"):format(b.id, b.units, b.cost or 0, b.age or 0,
+			tostring(b.total), b.state ~= "paying" and "not paid" or b.auto and "one click" or "confirmed", GetTime() - b.at, result))
 	end)
 end
 
@@ -417,7 +452,7 @@ local function Lowest(id, key, now)
 			end
 		end
 	end
-	return low and { price = low, qty = qty, key = key or Key(id), solo = now } or nil
+	return low and { price = low, qty = qty, key = key or Key(id), solo = now, at = now } or nil
 end
 
 -- the listings of a purchase that failed after paying was tried, read again: is the lot still there? Then nobody was
@@ -445,7 +480,7 @@ end
 
 local function OnTiers(key)
 	local id, now, solo = checking, GetTime(), Solo()
-	phase, checking, fails = nil, nil, 0
+	phase, checking, misses, nextLive = nil, nil, 0, now + LIVE_GAP      -- from the answer on: slow ones must not crowd the rounds out
 	local line = lines and lines[id]
 	if solo then
 		soloAt[id] = now
@@ -460,10 +495,12 @@ local function OnTiers(key)
 	if ok then WhyFailed(id, tiers) end
 	if bought[id] and now - bought[id].at > 12 * 3600 then taken[id] = nil end     -- cap is what half a day takes
 	local room = taken[id] and { ref = line.ref, ceiling = line.ceiling, cap = math.max(0, line.cap - taken[id]) } or line
-	local f = ok and tiers[1] and Judge(room, tiers) or { kind = "unread" }
+	local f, old = ok and tiers[1] and Judge(room, tiers) or { kind = "unread" }, finds[id]
+	if ok and tiers[1] and tiers[1][1] > line.ceiling then said[id] = nil end     -- gone: the next cheap lot is news again
 	if f.kind == "lot" and f.profit <= MIN_PROFIT then f.kind = "small" end     -- listed, without a button
 	f.at, f.price, f.qty, f.gear = now, p.price, p.qty, key and true or nil
-	if ok and tiers[1] and tiers[1][1] > p.price then p.price = tiers[1][1] end     -- the cheaper ones are gone, or the player's own
+	f.since = f.kind == "lot" and old and old.kind == "lot" and old.low == f.low and old.since or now
+	if ok and tiers[1] then p.price, p.at = tiers[1][1], now end
 	finds[id] = f
 	Announce(id, f)
 end
@@ -480,7 +517,7 @@ local function EndBuy(text, again)
 	if not b then return end
 	if b.state ~= "paying" then Cancel() end
 	buying = nil
-	C_Timer.After(0, Unmute)              -- a batch search the click cut off
+	UnmuteSoon()                          -- a batch search the click cut off
 	if again and prices[b.id] then
 		finds[b.id] = nil
 		table.insert(queue, 1, b.id)
@@ -503,9 +540,12 @@ local function OnQuote(total)
 	if b.state == "paying" or total == b.total then return end
 	if not Usable(total) or total <= 0 then return EndBuy("没买：服务器没给出总价。", true) end
 	if total > b.max then
-		return EndBuy(("没买：%s × %d 现在要 %s，超过最高收价（低价的可能刚被买走）。正在重新读价。"):format((Name(b.id)), b.units, Coins(total)), true)
+		Record(b, "over the most to pay: " .. total)
+		return EndBuy(("没买：%s × %d 现在要 %s，超过最高收价：便宜的已经被买走或撤下了（面板上的价格是 %d 秒前读的）。正在重新读价。"):format(
+			(Name(b.id)), b.units, Coins(total), math.ceil(b.age)), true)
 	end
 	if total >= b.even then
+		Record(b, "too little left: " .. total)
 		return EndBuy(("没买：%s × %d 现在要 %s，整批赚不到 %s 了。正在重新读价。"):format((Name(b.id)), b.units, Coins(total), Coins(MIN_PROFIT)), true)
 	end
 	if total > GetMoney() then return EndBuy(("没买：要 %s，身上的金币不够。"):format(Coins(total))) end
@@ -537,14 +577,20 @@ local function OnBuyEvent(event, a, b)
 	local state = buying.state
 	if event == "COMMODITY_PRICE_UPDATED" then OnQuote(b)
 	elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
-		if state ~= "paying" then EndBuy("没买：现在买不到这么多了。正在重新读价。", true) end
+		if state ~= "paying" then
+			Record(buying, "not that many left")
+			EndBuy("没买：现在买不到这么多了。正在重新读价。", true)
+		end
 	elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
 		if state == "paying" then Bought() end
+	elseif event == "AUCTION_HOUSE_SHOW_ERROR" and state == "paying" then
+		-- it names no item, so it may be about something else: the purchase's own answer decides, or BUY_ERROR seconds
+		buying.error, buying.errorAt = a, buying.errorAt or GetTime()
 	elseif event == "COMMODITY_PURCHASE_FAILED" or event == "AUCTION_HOUSE_SHOW_ERROR" then
 		local b = buying
 		if state == "paying" then
 			failed = b
-			Record(b, event == "COMMODITY_PURCHASE_FAILED" and "failed" or "error " .. tostring(a))
+			Record(b, "failed" .. (b.error and ", error " .. tostring(b.error) or ""))
 		end
 		EndBuy((event == "COMMODITY_PURCHASE_FAILED" and "没买成。" or ("没买成：拍卖行没接受（错误 %s）。"):format(tostring(a)))
 			.. "正在重新读价，看那批货还在不在。", true)
@@ -570,13 +616,15 @@ end
 -- the server does not answer, or the second click does not come
 local function WatchBuy(now)
 	local b = buying
-	if b.state == "confirm" then
+	if b.state == "paying" and b.errorAt and now - b.errorAt > BUY_ERROR then
+		failed = b
+		Record(b, "error " .. tostring(b.error))
+		EndBuy(("没买成：拍卖行没接受（错误 %s）。正在重新读价，看那批货还在不在。"):format(tostring(b.error)), true)
+	elseif b.state == "confirm" then
 		if now - b.at > CONFIRM_KEEP then EndBuy("没买：报价过期了。", true) end
 	elseif now - b.at > BUY_WAIT then
-		if b.state == "paying" then
-			Unsure(b)
-			Record(b, "no answer")
-		end
+		Record(b, "no answer")
+		if b.state == "paying" then Unsure(b) end
 		EndBuy(b.state == "paying" and "没收到购买结果：先看邮箱和金币，再决定要不要重买。" or "没买：服务器没有报价，过一会儿再点。", true)
 	end
 end
@@ -591,7 +639,7 @@ local function Buy(r, since)
 		return
 	end
 	local f = r.f
-	if not (f and f.kind == "lot") or f.gear then return end
+	if not (f and f.kind == "lot") or f.gear or bought[r.id] and bought[r.id].unsure and now - bought[r.id].at < 60 then return end
 	if bought[r.id] then since = math.max(since or now, bought[r.id].at) end
 	if now - (since or now) < SETTLE then return Core.Say("这一行刚变了，看清楚再点一次。") end
 	if Core.AuctionHouseBusy() then return Core.Say("先关掉购买页、对话框或输入框，再点买。") end
@@ -599,7 +647,7 @@ local function Buy(r, since)
 	GiveWay()                             -- a search on its way is given up; the Buy tab stays muted until EndBuy
 	phase, checking = nil, nil
 	buying = { id = r.id, units = f.units, cost = f.cost, max = r.line.ceiling * f.units, even = f.cost + f.profit - MIN_PROFIT, sell = f.sell,
-		state = "quote", at = now }
+		state = "quote", at = now, age = now - f.at }
 	local b = buying
 	local ok, err = Call("StartCommoditiesPurchase", r.id, f.units)
 	if not ok and buying == b then EndBuy("没买成：" .. Core.Plain(err)) end
@@ -614,6 +662,17 @@ local function AskLines(now)
 	return askedAt ~= nil
 end
 
+-- The finds with a button are read again all the time: cheap lots go within seconds, and a button for one that is gone
+-- only disappoints (2026-12-29: seven Dreamfoil, clicked while the watch gave way to a search and read nothing).
+local function Oldest(now)
+	local pick
+	for id, f in pairs(finds) do
+		if f.kind == "lot" and prices[id] and now - (f.missed or f.at) >= (now - f.since < LIVE_FAST and LIVE or LIVE_LATER)
+			and (not pick or f.at < finds[pick].at or f.at == finds[pick].at and id < pick) then pick = id end
+	end
+	return pick
+end
+
 local function Step(now)
 	if not Core.AuctionHouseShown() then return Scanner.Stop("拍卖行关了，盯盘停了。") end
 	if lines and now - linesAt > LINES_OLD then lines = nil end
@@ -624,23 +683,28 @@ local function Step(now)
 	if not askedAt and now >= (askAt or 0) and not AskLines(now) and not lines then
 		return Scanner.Stop()                 -- Core has said why
 	end
+	local redraw = unnamed
 	if buying then
 		WatchBuy(now)
-		if not buying then Scanner.Refresh(true) end
+		redraw = redraw or not buying
 		holding = Hold(now)
 	elseif phase then
-		if now - sentAt > ANSWER then Failed(now) end
+		if now - sentAt > ANSWER then Failed(now, true) redraw = true end
 	elseif lines then
 		holding = Hold(now)
-		if not holding and Ready() then
-			if queue[1] then SendCheck(table.remove(queue, 1), now)
+		if Ready() and not (holding and Hold(now, true)) then
+			local id = table.remove(queue, 1) or now >= nextLive and Oldest(now) or nil
+			if id then
+				nextLive = now + LIVE_GAP
+				SendCheck(id, now)
+			elseif holding then            -- no batch search now
 			elseif #batches > 0 then
 				if now >= nextAt then SendRound(now) end
 			elseif solos[1] then SendCheck(table.remove(solos, 1), now)
 			elseif now >= nextAt and (now >= loadUntil or ItemsLoaded()) then loadUntil = 0 SendRound(now) end
 		end
 	end
-	if on then Scanner.Refresh(unnamed) end
+	if on then Scanner.Refresh(redraw) end
 end
 
 local function Tick(token)
@@ -688,15 +752,26 @@ end
 
 function Scanner.Running() return on end
 
+-- for the [DSH 买卖] button: its search starts once ours has been answered, or either could be taken for the other
+function Scanner.Before(fn)
+	local since = GetTime()
+	local function try()
+		if on and phase == "browse" and GetTime() - since < ANSWER then return C_Timer.After(0.2, try) end
+		fn()
+	end
+	if on then foreignAt = since end          -- no new one meanwhile
+	try()
+end
+
 function Scanner.Start()
 	if on then return end
 	if not (type(C_AuctionHouse) == "table" and Core.AuctionHouseShown()) then return Core.Say("先打开拍卖行再开盯盘。") end
 	if type(C_AuctionHouse.SearchForItemKeys) ~= "function" then return Core.Say("这个游戏版本没有批量查价，盯盘用不了。") end
 	Hook()
 	on, run, phase, checking, askedAt = true, run + 1, nil, nil, nil
-	rounds, fails, nextAt, foreignAt, holding = 0, 0, GetTime() + 2, nil, nil
-	prices, finds, said, queue = {}, {}, {}, {}
-	buying, view, offset = nil, "buy", 0
+	rounds, fails, misses, nextAt, foreignAt, holding = 0, 0, 0, GetTime() + 2, nil, nil
+	prices, finds, said, queue, nextLive = {}, {}, {}, {}, 0
+	buying, selling, view, offset = nil, nil, "buy", 0
 	solos, soloAt, loadUntil = {}, {}, GetTime() + LOAD_WAIT
 	batches, batch, answered, uses = {}, nil, false, nil
 	LoadItems()
@@ -708,8 +783,16 @@ function Scanner.Start()
 		"AUCTION_HOUSE_SHOW_ERROR", "ADDON_ACTION_FORBIDDEN", "ADDON_ACTION_BLOCKED" }) do pcall(listener.RegisterEvent, listener, e) end
 	listener:SetScript("OnEvent", function(_, event, arg, arg2)
 		if not on then return end
+		if selling and event:find("SEARCH_RESULTS") then pcall(Scanner.OnSellSearch, event, arg) end
 		if event == "AUCTION_HOUSE_CLOSED" then return Scanner.Stop("拍卖行关了，盯盘停了。") end
 		local ok, err = true, nil
+		if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+			pcall(Keep, "errors", phase == "browse" and "our search failed" or owed and GetTime() < owed and "a search given up failed" or "another search failed")
+		end
+		if phase ~= "browse" and owed and event:find("^AUCTION_HOUSE_BROWSE") and (event == "AUCTION_HOUSE_BROWSE_FAILURE" or muted and not muted.theirs) then
+			owed = nil                    -- the late answer: the Buy tab may listen again
+			UnmuteSoon()
+		end
 		if buying and not event:find("^AUCTION_HOUSE_BROWSE") and not event:find("SEARCH_RESULTS") then ok, err = pcall(OnBuyEvent, event, arg, arg2)
 		elseif phase == "browse" then
 			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then ok, err = pcall(Failed, GetTime())
@@ -732,8 +815,9 @@ function Scanner.Stop(why)
 		Unsure(b)
 		why = (why or "盯盘停了。") .. " " .. ("%s × %d 的付款已经发出，没等到结果：看一下邮箱。"):format((Name(b.id)), b.units)
 	elseif b then Cancel() end
-	on, phase, checking, askedAt, holding, buying = false, nil, nil, nil, nil, nil
-	Unmute()
+	if phase == "browse" then owed = GetTime() + LATE end
+	on, phase, checking, askedAt, holding, buying, selling = false, nil, nil, nil, nil, nil, nil
+	UnmuteSoon()                          -- not inside an event, and not before our last search is answered
 	if listener then listener:UnregisterAllEvents() end
 	if panel then panel:Hide() end
 	if button then button:SetText("DSH 盯盘") end
@@ -784,21 +868,27 @@ end
 -- costs, floor for what it brings)
 local function Short(c, round) return c >= 1000000 and round(c / 10000) .. "金" or Coins(c) end
 
+-- paid without an answer a moment ago: the mailbox first, no button for the same item
+local function Waiting(id)
+	local b = bought[id]
+	return b and b.unsure and GetTime() - b.at < 60 or false
+end
+
 local function Percent(x) return math.floor(math.abs(x) * 100 + 0.5) end
 
 local function Note(r)
 	if view == "sell" then
 		local text = r.over >= 1 + SELL_OK and ("|cff40ff40高 %d%%|r"):format(Percent(r.over - 1))
 			or ("|cff999999%s %d%%|r"):format(r.over >= 1 and "高" or "低", Percent(r.over - 1))
-		return r.held > 0 and text .. (" |cffffd100你有 %d 个|r"):format(r.held) or text
+		return text
 	end
 	local f, b = r.f, bought[r.id]
 	if buying and buying.id == r.id then
 		if buying.state == "confirm" then return "|cffffd100共 " .. Short(buying.total, math.ceil) .. "|r" end
 		return buying.state == "paying" and "|cffffd100正在购买…|r" or "|cffffd100正在问总价…|r"
 	end
+	if Waiting(r.id) then return "|cffffd100付了款，先看邮箱|r" end
 	if f and f.kind == "lot" then return ("|cff40ff40赚 %s|r"):format(Short(f.profit, math.floor)) end
-	if b and b.unsure and GetTime() - b.at < 60 then return "|cffffd100付了款，先看邮箱|r" end
 	if b and GetTime() - b.at < 60 then return ("|cff40ff40已买 %d 个|r"):format(b.units) end
 	if r.near > 1 then return ("|cff999999还高 %d%%|r"):format(math.ceil((r.near - 1) * 100)) end
 	if not f then return "|cffffd100在数件数…|r" end
@@ -831,6 +921,70 @@ local function Open(id)
 	end
 end
 
+-- the first stack of the item in the bags that can be posted
+local function InBags(id)
+	for bag = 0, (NUM_TOTAL_EQUIPPED_BAG_SLOTS or 5) do
+		for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+			if C_Container.GetContainerItemID(bag, slot) == id then
+				local at = ItemLocation:CreateFromBagAndSlot(bag, slot)
+				if C_AuctionHouse.IsSellItemValid(at, false) then return at end
+			end
+		end
+	end
+end
+
+-- what the item now in the sell page brings, once its listings were read: by Blizzard's own search for that page. An
+-- older price of ours only when that brings nothing: the watch pauses while the player posts one item after the other.
+local function Advise(nobody, own)
+	local s = selling
+	selling = nil
+	local p, l = prices[s.id], lines and lines[s.id]
+	local text = " 数量和价格你自己定，再点上架。"
+	if nobody then
+		text = "现在没有别人在卖" .. (l and l.usual and ("，平时约 %s（14 天均价）"):format(Coins(l.usual)) or "") .. "。" .. text
+	elseif p and own then                 -- no undercutting oneself
+		text = ("现在最低的 %s 就是你自己挂的，照这个价挂就行，卖掉到手 %s 一个。"):format(Coins(p.price), Coins(Proceeds(p.price + 1))) .. text
+	elseif p then
+		local age = GetTime() - (p.at or 0)
+		text = ("%s %s，挂 %s 的话，卖掉到手 %s 一个。"):format(age > OLD and ("%d 分钟前读到的最低价是"):format(math.ceil(age / 60)) or "现在最低",
+			Coins(p.price), Coins(math.max(1, p.price - 1)), Coins(Proceeds(p.price))) .. text
+	end
+	Core.Say(("%s 放进出售页了。"):format(s.label) .. text)
+end
+function Scanner.OnSellSearch(event, arg)
+	local key = event == "ITEM_SEARCH_RESULTS_UPDATED" and type(arg) == "table" and arg or nil
+	local id = selling.id
+	if not (key and key.itemID == id or event == "COMMODITY_SEARCH_RESULTS_UPDATED" and arg == id) then return end
+	local ok, low = pcall(Lowest, id, key, GetTime())
+	if ok and low and prices[id] then prices[id].price, prices[id].qty, prices[id].at = low.price, low.qty, low.at end
+	local okt, others = pcall(Tiers, id, key, 0)          -- the first listing that is not the player's own
+	Advise(ok and not low, ok and low and okt and not (others[1] and others[1][1] <= low.price))
+end
+
+-- "sell": puts the item into Blizzard's sell page, as a right click in the bags does. Price and posting are the player's.
+local function Sell(r)
+	local ah = _G.AuctionHouseFrame
+	if buying or not (r and type(ah) == "table" and Core.AuctionHouseShown()) then return end
+	local name, link = Name(r.id)
+	local label = link or Core.Plain(name)
+	if Shown(ah.BuyDialog) then return Core.Say("先关掉购买确认框，再点卖。") end
+	if Shown(_G.AuctionHouseMultisellProgressFrame) then return Core.Say("正在上架，等它完成再点。") end
+	local ok, at = pcall(InBags, r.id)
+	if not (ok and at) then return Core.Say(("背包里没有能上架的 %s。"):format(label)) end
+	local s = { id = r.id, label = label }
+	selling = s                           -- its search may be answered from now on
+	pcall(ah.SetPostItem, ah, at)
+	for _, k in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+		local f = ah[k]
+		local got, item = pcall(function() return f:GetItem() end)
+		if got and item == at then
+			return C_Timer.After(SELL_WAIT, function() if selling == s then Advise() end end)
+		end
+	end
+	if selling == s then selling = nil end
+	Core.Say(("%s 没放进出售页：再点一次，或者打开出售页，右键点背包里的它。"):format(label))
+end
+
 local function RowTooltip(row)
 	local r = row.item
 	if not r then return end
@@ -839,7 +993,8 @@ local function RowTooltip(row)
 	if not (GameTooltip.SetItemByID and pcall(GameTooltip.SetItemByID, GameTooltip, r.id)) then GameTooltip_SetTitle(GameTooltip, (Name(r.id))) end
 	local function add(text, cr, cg, cb) GameTooltip:AddLine(text, cr or 1, cg or 1, cb or 1, true) end
 	GameTooltip:AddLine(" ")
-	add(("现价 %s，在售 %d 个"):format(Coins(p.price), p.qty) .. (p.was and p.was ~= p.price and ("（上一轮 %s）"):format(Coins(p.was)) or ""))
+	local age = GetTime() - (p.at or 0)
+	add(("现价 %s，在售 %d 个"):format(Coins(p.price), p.qty) .. (age > OLD and ("（%s前读的）"):format(age < 60 and ("%d 秒"):format(age) or ("%d 分钟"):format(age / 60)) or "") .. (p.was and p.was ~= p.price and ("（上一轮 %s）"):format(Coins(p.was)) or ""))
 	if l.usual then
 		add(("平时 %s（14 天均价）"):format(Coins(l.usual)) .. (l.lo and l.hi and ("，30 天里 %s 到 %s"):format(Coins(l.lo), Coins(l.hi)) or ""))
 	end
@@ -859,7 +1014,7 @@ local function RowTooltip(row)
 	if r.over and r.over >= 1 + SELL_OK or r.held and r.held > 0 then
 		add(("想卖就挂 %s，卖掉到手 %s 一个"):format(Coins(math.max(1, p.price - 1)), Coins(Proceeds(p.price))), 0.4, 0.8, 1)
 	end
-	add("点这一行打开暴雪的购买页。", 0.7, 0.7, 0.7)
+	add(view ~= "sell" and "点这一行打开暴雪的购买页。" or r.held > 0 and "点这一行，把它放进暴雪的出售页。" or "背包里没有这件物品。", 0.7, 0.7, 0.7)
 	GameTooltip:Show()
 end
 
@@ -873,9 +1028,12 @@ local function BuyTooltip(self)
 		GameTooltip:AddLine("这是服务器现在的总价，点一下就付款。", 1, 1, 1, true)
 		return GameTooltip:Show()
 	end
+	if view == "sell" then return RowTooltip(self:GetParent()) end
 	if not (f and f.kind == "lot") then return end
 	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 	GameTooltip_SetTitle(GameTooltip, ("买 %d 个，共约 %s"):format(f.units, Coins(f.cost)))
+	local age = GetTime() - f.at
+	if age > LIVE_LATER + LIVE then GameTooltip:AddLine(("这个价格是 %d 秒前读的，可能已经被买走了。"):format(age), 1, 0.6, 0.2, true) end
 	GameTooltip:AddLine(f.cost > ONE_CLICK and ("一笔超过 %s：点一下问服务器总价，再点 [确认] 才买。"):format(Coins(ONE_CLICK))
 		or Saved().twoClicks and "点一下问服务器总价，再点 [确认] 才买。"
 		or "点一下就买。总价比这里高的话，会停下来让你再点 [确认]。", 1, 1, 1, true)
@@ -984,13 +1142,18 @@ local function MakePanel()
 		row.buy:SetHighlightFontObject("GameFontHighlightSmall")
 		row.buy:SetDisabledFontObject("GameFontDisableSmall")
 		row.buy:SetScript("OnClick", function()
-			local ok, err = pcall(Buy, row.item, row.since)
+			local r = row.item
+			if view == "sell" and not (buying and r and buying.id == r.id) then return Sell(r) end
+			local ok, err = pcall(Buy, r, row.since)
 			if not ok then buying = nil Cancel() Core.Say("购买出错：" .. Core.Plain(err)) end
 			Scanner.Refresh(true)
 		end)
 		row.buy:SetScript("OnEnter", BuyTooltip)
 		row.buy:SetScript("OnLeave", function() GameTooltip:Hide() end)
-		row:SetScript("OnClick", function(self) if self.item then Open(self.item.id) end end)
+		row:SetScript("OnClick", function(self)
+			if not self.item then return end
+			if view == "sell" then Sell(self.item) else Open(self.item.id) end
+		end)
 		row:SetScript("OnEnter", RowTooltip)
 		row:SetScript("OnLeave", function() GameTooltip:Hide() end)
 		f.rows[i] = row
@@ -1073,9 +1236,10 @@ function Scanner.Refresh(all)
 			row.trend:SetText(Trend(r.line.trend))
 			row.note:SetText(Note(r))
 			local mine = buying and buying.id == r.id
-			local offer = view == "buy" and r.f and r.f.kind == "lot" and not r.f.gear
-			row.buy:SetShown(mine or offer or false)
-			row.buy:SetText(mine and (buying.state == "confirm" and "确认" or "…") or offer and ("买 %d 个"):format(r.f.units) or "")
+			local offer = view == "buy" and r.f and r.f.kind == "lot" and not r.f.gear and not Waiting(r.id)
+			local held = view == "sell" and r.held > 0
+			row.buy:SetShown(mine or offer or held or false)
+			row.buy:SetText(mine and (buying.state == "confirm" and "确认" or "…") or offer and ("买 %d 个"):format(r.f.units) or held and ("卖 %d 个"):format(r.held) or "")
 			row.buy:SetEnabled(not buying or mine and buying.state == "confirm" or false)
 		end
 		Redraw(row)
@@ -1099,7 +1263,7 @@ function Scanner.MakeButton(frame, beside)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip_SetTitle(GameTooltip, "DSH 盯盘")
-		GameTooltip:AddLine("每 30 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒你。再点一次或关掉拍卖行就停。", 1, 1, 1, true)
+		GameTooltip:AddLine("每 15 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒你。再点一次或关掉拍卖行就停。", 1, 1, 1, true)
 		GameTooltip:AddLine("扫描只读价格；只有你点面板里的 [买] 才会买。扫描时不调用 AI。", 0.7, 0.7, 0.7, true)
 		GameTooltip:Show()
 	end)

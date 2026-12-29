@@ -3,7 +3,7 @@
 在《魔兽世界：无限》聊天框里加一个只在本地的 **[DSH] 频道**：在里面提问，由你电脑上的 DeepSeek Harness（DSH）回答，回答显示在聊天框里。
 还能翻译（中文 ↔ 英文），查拍卖行行情和制作利润，在地图上标位置，把要买的材料放进 Auctionator 购物清单。
 
-DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. While the Auction House is open it can watch about 200 common items for low prices; it buys only when you click. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
+DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. While the Auction House is open it can watch about 160 common items for low prices; it buys only when you click. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
 
 ```
 游戏里 /dsh 提问（可以 Shift 点物品）
@@ -64,14 +64,14 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
     （星标；你自己收藏的不动，`/dshc fav off` 只撤掉 DSH 加的），用拍卖行自己的收藏搜索读出它们**现在的价格**，交给 DSH。
     DSH 用这些游戏里的现价对比网上的参考价（市场价、历史价、日销量），在聊天框列出现在值得买的和值得卖的。
     之后每次打开拍卖行，“购买”页先显示的就是这些收藏和它们的现价。买和卖都由你自己点。
-  - **拍卖行的 [DSH 盯盘] 按钮**（欧服、美服；在 [DSH 买卖] 左边）：点一下开始，每 30 秒左右查一遍 200 种物品的现价（40 种常用物品，加上合剂、药剂、药水、
-    武器油和石头、食物、炸弹、绷带、弹药等消耗品），再点一次或关掉拍卖行就停。面板上的 **[看全部]** 可以换成只看消耗品、只看其他。
+  - **拍卖行的 [DSH 盯盘] 按钮**（欧服、美服；在 [DSH 买卖] 左边）：点一下开始，每 15 秒左右查一遍约 160 种物品的现价（常用物品，加上合剂、药剂、药水、
+    武器油和石头、食物、炸弹等消耗品；单价低于 10 银的不看），再点一次或关掉拍卖行就停。面板上的 **[看全部]** 可以换成只看消耗品、只看其他。
     右边的面板有两页，滚轮翻看，鼠标停在一行上看详情（在售数量、30 天最低和最高价、挂出去能卖掉的比例）：
     - **收**：现价（比上一轮便宜了就变绿）、平时的价格（14 天均价）、**最高收价**（按参考价让 5% 卖出、再扣 5% 手续费，还能净赚 30% 的买价）、每天真实卖出多少、7 天涨跌。
       有值得收的，那一行出现 **[买 N 个]**，聊天框提醒一次并响一声（整批赚的不超过 1 金就没有按钮、也不提醒；装备和包没有按钮，点那一行自己买）。
-    - **卖**：现价比参考价（14 天均价和长期均价里高的那个）高多少、卖一个到手多少，高出 15% 以上算值得卖；你背包里有的排在前面。
+    - **卖**：现价比参考价（14 天均价和长期均价里高的那个）高多少、卖一个到手多少，高出 15% 以上算值得卖；你背包里有的排在前面，点那一行或 **[卖 N 个]** 就把它放进暴雪的出售页，数量、价格和上架由你自己定。
     - **[买 N 个]**：点一下就买下算好的那几个低价货。总价比鼠标提示里的高，或者一笔超过 100 金，要再点一次 **[确认]**；超过最高收价，或者整批赚不到 1 金了，就不买。游戏不让一次买完的话，会自动改成每次都点两下。
-      **你不点就不会买**；同一种物品买够半天的销量就不再推荐。点一行的其他地方打开暴雪的购买页。
+      **你不点就不会买**；同一种物品买够半天的销量就不再推荐。有 [买] 的那几行每 5 秒左右重读一次，货没了按钮就撤掉；抢手的低价货几秒就没，看到要尽快点。点一行的其他地方打开暴雪的购买页。
     扫描只读价格，不调用 AI；你自己搜索、购买、上架，或者 Auction Sniper 在扫描时，它会让开。
     `/dshc scan add` 或 `del` 加物品链接，增减要盯的物品（最多 20 种）；`/dshc scan sound` 开关声音。
     参考价：Data by [Umbral Market](https://umbralmarket.com/forever)，读不到时用 [Forever AH](https://forever-ah.com/)。面板下面写着用的是哪个服务器的价格；在设置里换了服务器，要重开盯盘。

@@ -37,7 +37,9 @@ MOCK = '''
   function GetMoney() return MONEY end
   date = function(f) return f end
   function CLICK(b) CLICKING = true b.scripts.OnClick(b) CLICKING = false end
-  TIERS = {}
+  -- an item with a button is read again every few seconds: listings the watch has read already are answered here and
+  -- counted in REREAD; CHECKED holds the first reading of each set of listings, which the test answers itself
+  TIERS, ANSWERED, REREAD = {}, {}, 0
   C_AuctionHouse = setmetatable({
     MakeItemKey = function(id) return { itemID = id, itemLevel = 0, itemSuffix = 0, battlePetSpeciesID = 0 } end,
     GetItemKeyInfo = function() return { isCommodity = true } end,
@@ -46,7 +48,18 @@ MOCK = '''
     GetBrowseResults = function() return BROWSE or {} end,
     IsThrottledMessageSystemReady = function() return READY end,
     SearchForItemKeys = function(keys, sorts) assert(type(sorts) == "table") ROUNDS[#ROUNDS + 1] = #keys end,
-    SendSearchQuery = function(key, sorts, own) assert(type(sorts) == "table" and own == false) CHECKED[#CHECKED + 1] = key.itemID end,
+    SendSearchQuery = function(key, sorts, own) assert(type(sorts) == "table" and own == false)
+      local id = key.itemID
+      if TIERS[id] and ANSWERED[id] == TIERS[id] and not MANUAL then
+        C_Timer.After(0, function()
+          if ANSWERED[id] ~= TIERS[id] then CHECKED[#CHECKED + 1] = id return end     -- changed meanwhile: the test's
+          REREAD = REREAD + 1
+          FIRE("COMMODITY_SEARCH_RESULTS_UPDATED", id)
+        end)
+        return
+      end
+      CHECKED[#CHECKED + 1] = id
+    end,
     SendBrowseQuery = function() end, SearchForFavorites = function() end, SendSellSearchQuery = function() end,
     GetNumCommoditySearchResults = function(id) return #(TIERS[id] or {}) end,
     GetCommoditySearchResultInfo = function(id, i) local t = TIERS[id][i] return { unitPrice = t[1], quantity = t[2], numOwnerItems = t[3] or 0 } end,
@@ -56,6 +69,7 @@ MOCK = '''
       if NEEDS_CLICK and not CLICKING then return FIRE("ADDON_ACTION_FORBIDDEN", "DSHChat", "ConfirmCommoditiesPurchase()") end
       BUYS[#BUYS + 1] = ("pay %d %d"):format(id, n)
     end,
+    IsSellItemValid = function(at, say) assert(say == false) return at.slot ~= 1 end,     -- slot 1: soulbound
     CancelCommoditiesPurchase = function() BUYS[#BUYS + 1] = "cancel" end,
   }, { __index = function(_, k) FORBIDDEN[#FORBIDDEN + 1] = k end })    -- anything else (buying, posting) is noted
   AuctionHouseFrame = CreateFrame("Frame")
@@ -65,7 +79,9 @@ MOCK = '''
   AuctionHouseFrame.BrowseResultsFrame = BUYTAB
   for _, e in ipairs({ "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "AUCTION_HOUSE_BROWSE_FAILURE" }) do BUYTAB:RegisterEvent(e) end
   function GetCurrentKeyBoardFocus() return FOCUS end
-  function FIRE(event, ...) for _, f in ipairs(FRAMES) do if f.events and f.events[event] and f.scripts.OnEvent and f ~= BUYTAB then f.scripts.OnEvent(f, event, ...) end end end
+  function FIRE(event, ...)
+    if event == "COMMODITY_SEARCH_RESULTS_UPDATED" and CHECKED[#CHECKED] == ... then ANSWERED[...] = TIERS[...] end
+    for _, f in ipairs(FRAMES) do if f.events and f.events[event] and f.scripts.OnEvent and f ~= BUYTAB then f.scripts.OnEvent(f, event, ...) end end end
   function BUTTON(text) for _, f in ipairs(FRAMES) do if f.kind == "Button" and f.text == text then return f end end end
 '''
 
@@ -108,7 +124,9 @@ def main():
         h.lua.execute(TIP)
         S = h.ns.Scanner
         consumables = h.ns.Watchlist.consumables
-        h.ns.Watchlist.consumables = None      # the first groups: only the common items, one search a round; group 10 has all
+        skip = h.ns.Watchlist.skip
+        assert list(skip.keys()) == [14047], 'Runecloth costs less than 10 silver'
+        h.ns.Watchlist.consumables, h.ns.Watchlist.skip = None, None     # the first groups: only the common items, one search a round; group 10 has all
         chat = lambda needle: [l for l in c.chat if needle in l]
         texts = lambda: [f.text.decode() for f in g.FRAMES.values() if isinstance(f.text, bytes)]
         sent = []                       # what went up, decoded
@@ -228,7 +246,9 @@ def main():
 
         # 4. no answers: three tries, then it stops; the AH closes: it stops
         until(lambda: not S.Running(), 60, 'three searches without an answer')
-        assert chat('连续 3 次没读到价格') and not muted() and btn.text.decode() == 'DSH 盯盘'
+        assert chat('连续 3 次没读到价格') and muted() and btn.text.decode() == 'DSH 盯盘', 'the last search may still be answered: the Buy tab must not take that for its own'
+        h.tick(12.5)
+        assert not muted()
         c.chat.clear()
         btn.scripts[b'OnClick'](btn)
         h.tick(0.1)
@@ -236,7 +256,9 @@ def main():
         answered('the new lines')
         assert len(sent) == 2, 'the server may have been changed meanwhile: asked anew'
         g.FIRE(b'AUCTION_HOUSE_CLOSED')
-        assert not S.Running() and not muted() and chat('拍卖行关了')
+        assert not S.Running() and chat('拍卖行关了'), c.chat[-2:]
+        h.tick(12.5)
+        assert not muted()
         n = len(g.ROUNDS)
         h.tick(60)
         assert len(g.ROUNDS) == n, 'nothing runs after the stop'
@@ -334,21 +356,18 @@ def main():
         h.tick(9)
         assert g.CHECKED[k + 4 + left_out.index(a)] != a if len(g.CHECKED) > k + 4 + left_out.index(a) else True
         assert any(f'读到 2/{len(ids)} 种' in t for t in texts()) and len(chat('可以收')) == 1, 'kept on the list, not announced twice'
-        before = list(g.CHECKED.values()).count(a)
-        g.TIERS[a] = h.lua.eval('{ { 200000, 8 } }')
-        for _ in range(8):              # two minutes later it is searched again: now too dear
+        count = lambda i: list(g.CHECKED.values()).count(i)
+        before, t1, last = count(a), g.GetTime(), count(x1)
+        while count(x1) == last:          # the others: searched one by one again, two minutes apart
+            assert g.GetTime() - t1 < 240, 'searched again'
             m = len(g.ROUNDS)
-            until(lambda: len(g.ROUNDS) == m + 1, 60, 'rounds go on')
-            results((b, 900000, 7), only=True)
-            for _ in range(180):
-                h.tick(0.25)
-                if g.CHECKED[len(g.CHECKED)] == a and list(g.CHECKED.values()).count(a) > before:
-                    break
-                if len(g.ROUNDS) > m + 1:
-                    break
-            if list(g.CHECKED.values()).count(a) > before:
-                break
-        assert list(g.CHECKED.values()).count(a) == before + 1, 'searched again after two minutes'
+            until(lambda: len(g.ROUNDS) == m + 1 or count(x1) > last, 60, 'rounds go on')
+            if len(g.ROUNDS) > m:
+                results((b, 900000, 7), only=True)
+        assert g.GetTime() - t1 > 60 and count(a) == before and g.REREAD > 5, (g.GetTime() - t1, g.REREAD)
+        h.tick(9)
+        g.TIERS[a] = h.lua.eval('{ { 200000, 8 } }')
+        until(lambda: count(a) == before + 1, 30, 'the find is read again soon, between the ones without an answer (8 s each): now too dear')
         g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
         row = next(f for f in g.FRAMES.values() if f.item and f.item.id == a)
         assert '还高' in row.note.text.decode() and row.price.text.decode() == '20金', row.note.text.decode()
@@ -439,9 +458,8 @@ def main():
         k = len(g.CHECKED)
         g.FIRE(b'COMMODITY_PURCHASE_FAILED')
         assert chat('没买成') and not chat('买到了') and 'cancel' not in buys() and not chat('抢走') and not chat('先买走')
-        until(lambda: len(g.CHECKED) == k + 1, 5, 'read again')
-        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
-        assert chat('用暴雪的购买页买') and not g.DSHChatDB.ah.twoClicks, 'paid by a click, the lot is still there'
+        until(lambda: chat('用暴雪的购买页买'), 5, 'read again')
+        assert not g.DSHChatDB.ah.twoClicks, 'paid by a click, the lot is still there'
 
         # paid by the addon and failed: the listings tell whether somebody was faster or the client refused
         for left, needle, two in ((find, '那批货还在', True), ('{ { 31000, 9 }, { 46000, 5 } }', '被别人先买走', None), ('{ { 31500, 40 }, { 46000, 5 } }', '被别人先买走', None)):
@@ -458,7 +476,7 @@ def main():
             assert chat(needle) and g.DSHChatDB.ah.twoClicks == two, (needle, c.chat[-3:], g.DSHChatDB.ah.twoClicks)
             assert len(chat('那批')) == 2, 'said once'
         log = [x.decode() for x in g.DSHChatDB.ah.log.values()]
-        assert len(log) <= 20 and log[-2].endswith(': failed') and log[-1].endswith(': gone') and f'item:{a} x28 shown 860000 total 860000 one click' in log[-1], log[-2:]
+        assert len(log) <= 20 and log[-2].endswith(': failed') and log[-1].endswith(': gone') and f'item:{a} x28 shown 860000 read 1 s before, total 860000 one click' in log[-1], log[-2:]
 
         row = start()                       # over the most to pay: dropped
         click(row)
@@ -472,6 +490,23 @@ def main():
         assert buys() == [f'start {a} 28'] and row.buy.text.decode() == '确认'
         h.tick(21)
         assert buys()[1:] == ['cancel'] and chat('报价过期'), 'nobody confirms: the quote is given back'
+        for how in ('bought', 'refused', 'failed'):      # an error while paying names no item: the purchase's own answer decides
+            c.chat.clear()
+            row = start()
+            click(row)
+            g.FIRE(b'COMMODITY_PRICE_UPDATED', 30714, 860000)
+            h.tick(0.25)
+            assert buys()[-1] == f'pay {a} 28'
+            g.FIRE(b'AUCTION_HOUSE_SHOW_ERROR', 3)
+            h.tick(1)
+            assert not chat('没买成')
+            if how != 'refused':
+                g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED' if how == 'bought' else b'COMMODITY_PURCHASE_FAILED')
+            else:
+                h.tick(3)
+            assert bool(chat('买到了')) == (how == 'bought') and bool(chat('没买成')) == (how != 'bought'), c.chat[-2:]
+            assert how != 'refused' or chat('没接受（错误 3）')
+            g.DSHChatDB.ah.twoClicks = None
         for event, needle in ((b'COMMODITY_PRICE_UNAVAILABLE', '买不到这么多'), (b'AUCTION_HOUSE_SHOW_ERROR', '没接受'), (None, '没有报价')):
             row = start()
             click(row)
@@ -482,6 +517,9 @@ def main():
         g.FIRE(b'COMMODITY_PRICE_UPDATED', 30714, 860000)
         h.tick(14)
         assert buys() == [f'start {a} 28', f'pay {a} 28'] and chat('先看邮箱') and '先看邮箱' in row_of(a).note.text.decode()
+        assert not row_of(a).buy.shown, 'paid without an answer: not offered again for a minute'
+        click(row_of(a))
+        assert len(buys()) == 2
 
         row = start()
         g.NEEDS_CLICK = True                # the client wants a click for paying too: one more click, remembered
@@ -540,9 +578,11 @@ def main():
         def reread(tiers, qty):
             g.TIERS[a] = h.lua.eval(tiers)
             n, k = len(g.ROUNDS), len(g.CHECKED)
-            until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
-            results((a, 30000, qty))
-            until(lambda: len(g.CHECKED) == k + 1, 5, 'its tiers')
+            # a find with a button is read again within seconds, others when the next round sees a change
+            until(lambda: len(g.ROUNDS) == n + 1 or len(g.CHECKED) == k + 1, 60, 'next round')
+            if len(g.CHECKED) == k:
+                results((a, 30000, qty))
+                until(lambda: len(g.CHECKED) == k + 1, 5, 'its tiers')
             g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
         reread('{ { 30000, 10, 2 }, { 31000, 22 }, { 46000, 5 } }', 126)
         assert row.item.id == a and row.shown and row.buy.text.decode() == '买 30 个', row.buy.text.decode()
@@ -597,7 +637,7 @@ def main():
         g.FIRE(b'COMMODITY_PRICE_UPDATED', 32000, 896000)
         g.C_AuctionHouse.SendBrowseQuery()
         h.tick(21)
-        assert chat('报价过期') and not row_of(a).buy.shown and '共' not in row_of(a).note.text.decode(), row_of(a).note.text.decode()
+        assert chat('报价过期') and row_of(a).buy.text.decode() != '确认' and '共' not in row_of(a).note.text.decode(), row_of(a).note.text.decode()
         h.lua.execute(b'C_Item.GetItemInfo = REAL_INFO')
 
         row = start()                       # [买] cut a batch search off, then the player searches: the Buy tab hears it
@@ -636,6 +676,205 @@ def main():
         reread('{ { 30000, 901 }, { 46000, 5 } }', 906)
         assert '低价货 901 个，太多' in row_of(a).note.text.decode(), row_of(a).note.text.decode()
         S.Stop()
+
+        # 2026-12-29 in game: the watch gave way to a search for 45 seconds, and the button of a lot long gone stayed
+        failing = lambda: g.BUYTAB.events[b'AUCTION_HOUSE_BROWSE_FAILURE'] is True      # does the Buy tab hear failures?
+        row = start()
+        n, k, r = len(g.ROUNDS), len(g.CHECKED), g.REREAD
+        g.C_AuctionHouse.SendBrowseQuery()
+        h.tick(2)
+        assert g.REREAD == r, 'nothing at all right after the player\'s search'
+        h.tick(6)
+        assert g.REREAD > r and len(g.ROUNDS) == n and any('刚搜索过' in t for t in texts()), 'no round, but the find is read again'
+        g.TIERS[a] = h.lua.eval('{ { 46000, 5 } }')
+        until(lambda: len(g.CHECKED) == k + 1, 8, 'and again')
+        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
+        assert len(g.ROUNDS) == n and not row_of(a).buy.shown and '还高' in row_of(a).note.text.decode(), 'gone: no button'
+        row = start()                       # it was bought in those seconds all the same: said how old the price was, and kept
+        c.clock += 4
+        click(row)
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 41000, 1148000)
+        assert buys() == [f'start {a} 28', 'cancel'] and chat('便宜的已经被买走或撤下了（面板上的价格是 5 秒前读的）'), c.chat[-2:]
+        log = [x.decode() for x in g.DSHChatDB.ah.log.values()]
+        assert len(log) <= 20 and 'read 5 s before' in log[-1] and log[-1].endswith('not paid, 0.0 s: over the most to pay: 1148000'), log[-1]
+        row = start()                       # after a minute every 15 seconds is enough
+        for j in range(10):
+            if j == 5:
+                r, t = g.REREAD, g.GetTime()
+            m = len(g.ROUNDS)
+            until(lambda: len(g.ROUNDS) == m + 1, 40, 'rounds go on beside it')
+            results((a, 30000, 125))
+        assert 2 <= g.REREAD - r <= (g.GetTime() - t) / 15 + 1, (g.REREAD - r, g.GetTime() - t)
+
+        # a search of ours that was cut off fails late: the Buy tab must not show that as its own error
+        row = start()
+        n = len(g.ROUNDS)
+        until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
+        g.READY = False                     # (no new search of ours meanwhile)
+        click(row)
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 41000, 1148000)
+        h.tick(1)
+        assert muted() and not failing(), 'its answer is still to come'
+        g.FIRE(b'AUCTION_HOUSE_BROWSE_FAILURE')
+        assert not failing(), 'not inside the event'
+        h.tick(0.25)
+        assert failing() and not muted() and g.DSHChatDB.ah.errors[len(g.DSHChatDB.ah.errors)].endswith(b'a search given up failed')
+        g.READY = True
+        for how in ('search', 'stop'):      # the player searches, or stops the watch: their results are heard, our failure is not
+            row = start()
+            n = len(g.ROUNDS)
+            until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
+            if how == 'search':
+                g.C_AuctionHouse.SendBrowseQuery()
+            else:
+                btn.scripts[b'OnClick'](btn)
+            assert muted() == (how == 'stop') and not failing(), how
+            h.tick(5)
+            assert muted() == (how == 'stop') and not failing(), how
+            h.tick(8)
+            assert failing() and not muted(), 'twelve seconds, then as before'
+        for how in ('stop, then a search', 'one item'):
+            row = start()
+            n = len(g.ROUNDS)
+            until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
+            if how == 'one item':           # the player opens an item: that brings the Buy tab nothing, our answer still comes
+                g.C_AuctionHouse.SendSearchQuery(h.lua.table(itemID=999), h.lua.table(), False)
+                h.tick(1)
+                assert muted()
+                g.FIRE(b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+                h.tick(0.25)
+                assert not muted() and failing()
+            else:
+                btn.scripts[b'OnClick'](btn)
+                h.tick(1)
+                assert muted()
+                g.C_AuctionHouse.SendBrowseQuery()
+                assert not muted() and not failing(), 'the player\'s own search is heard at once'
+                h.tick(12)
+        row = start()                       # the third failure in a row: the tab does not hear the event that stops the watch
+        for j in range(3):
+            n = len(g.ROUNDS)
+            until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
+            g.FIRE(b'AUCTION_HOUSE_BROWSE_FAILURE')
+            assert not failing(), j
+        assert not S.Running()
+        h.tick(0.25)
+        assert failing() and not muted()
+        row = start()                       # no answer to a round at all, then a late one
+        n = len(g.ROUNDS)
+        until(lambda: len(g.ROUNDS) == n + 1, 60, 'next round')
+        h.tick(9)
+        assert muted()
+        g.FIRE(b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+        h.tick(0.25)
+        assert not muted() and failing()
+        # [DSH 买卖] starts its own search only when ours has been answered, or after eight seconds
+        g.WENT = 0
+        went = h.lua.eval('function() WENT = WENT + 1 end')
+        until(lambda: muted(), 60, 'next round')
+        S.Before(went)
+        h.tick(2)
+        assert g.WENT == 0
+        results((a, 30000, 125))
+        h.tick(1)
+        assert g.WENT == 1
+        S.Before(went)
+        assert g.WENT == 2, 'nothing on its way: at once'
+        S.Stop()
+        S.Before(went)
+        assert g.WENT == 3
+
+        # readings without an answer: one is forgiven, two take the button away, and the rounds go on all the time
+        def rounds(m, qty=lambda j: 125):
+            for j in range(m):
+                n = len(g.ROUNDS)
+                until(lambda: len(g.ROUNDS) == n + 1, 40, 'rounds go on beside it')
+                results((a, 30000, qty(j)))
+        row = start()
+        g.MANUAL, k = True, len(g.CHECKED)
+        until(lambda: len(g.CHECKED) == k + 1, 8, 'read again')
+        h.tick(9)
+        assert row_of(a).buy.shown and '赚' in row_of(a).note.text.decode(), 'one lost answer'
+        until(lambda: len(g.CHECKED) == k + 2 or len(g.ROUNDS) > 90000, 40, 'and again')
+        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
+        assert row_of(a).buy.shown and not chat('可以收')[1:], 'answered this time: as before'
+        until(lambda: len(g.CHECKED) == k + 3, 40, 'read again')
+        h.tick(9)
+        assert row_of(a).buy.shown
+        until(lambda: not row_of(a).buy.shown, 40, 'two in a row')
+        t = g.GetTime()
+        rounds(8, lambda j: 125 + j)
+        assert S.Running() and g.GetTime() - t < 240, 'an item that never answers neither stops the watch nor holds it up'
+        g.MANUAL = None
+        S.Stop()
+        print('OK  a find with a button is read again all the time, also while the watch gives way; late failures stay away from the Buy tab')
+
+        # the sell page: a row puts the item from the bags into Blizzard's sell page, never the buy page; posting is the player's
+        h.lua.execute(b'''NUM_TOTAL_EQUIPPED_BAG_SLOTS, BAGS, POSTED = 5, {}, {}
+          C_Container = { GetContainerNumSlots = function(bag) return bag < 5 and 16 or 0 end,
+            GetContainerItemID = function(bag, slot) return BAGS[bag * 100 + slot] end }
+          ItemLocation = { CreateFromBagAndSlot = function(_, bag, slot) return { bag = bag, slot = slot } end }
+          AuctionHouseFrame.CommoditiesSellFrame = { GetItem = function(self) return self.item end, IsShown = function(self) return self.item ~= nil end }
+          function AuctionHouseFrame:SetPostItem(at) POSTED[#POSTED + 1] = at.bag * 100 + at.slot if not REFUSE then self.CommoditiesSellFrame.item = at C_AuctionHouse.SendSellSearchQuery({ itemID = 12360 }) end end''')
+        row = start()
+        h.lua.execute(b'C_Item.GetItemCount = function(id) return HELD and HELD[id] or 0 end')
+        panel = next(f for f in g.FRAMES.values() if f.tabs)
+        g.HELD = h.lua.table()
+        g.HELD[a] = 40
+        g.BAGS[1], g.BAGS[203] = a, a       # the first one is soulbound
+        panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
+        row, n = row_of(a), len(g.SELECTED)
+        assert row.buy.shown and row.buy.enabled is not False and row.buy.text.decode() == '卖 40 个', (row.buy.shown, row.buy.enabled, row.buy.text, row.note.text.decode())
+        g.TIP = h.lua.table()
+        row.scripts[b'OnEnter'](row)
+        assert '放进暴雪的出售页' in tips() and '购买页' not in tips(), tips()
+        c.chat.clear()
+        posted = len(g.POSTED)
+        for act in (lambda: row.scripts[b'OnClick'](row), lambda: click(row)):
+            g.AuctionHouseFrame.CommoditiesSellFrame.item = None
+            m = len(g.POSTED)
+            act()
+            assert len(g.POSTED) == m + 1 and g.POSTED[m + 1] == 203 and len(g.SELECTED) == n, 'the sell page, not the buy page'
+            assert not chat('放进出售页了')[m - posted:], 'the price comes from the search of the sell page itself'
+            g.TIERS[a] = h.lua.eval('{ { 40000, 8 }, { 41000, 20 } }')
+            g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', 999)
+            assert not chat('放进出售页了')[m - posted:]
+            g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
+            h.tick(4)
+        said = chat('放进出售页了')
+        assert len(said) == 2 and all('现在最低 4金，' in x and '到手 3金79银' in x for x in said), said
+        assert '4金' in row_of(a).price.text.decode()
+        h.tick(300)                         # one item after the other: no rounds meanwhile, so an old price says how old it is
+        g.AuctionHouseFrame.CommoditiesSellFrame.item = None
+        g.TIP = h.lua.table()
+        row.scripts[b'OnEnter'](row)
+        assert '现价 4金，在售 28 个（5 分钟前读的）' in tips(), tips()
+        click(row)
+        h.tick(3.5)
+        assert '6 分钟前读到的最低价是 4金' in chat('放进出售页了')[-1], c.chat[-1]
+        g.AuctionHouseFrame.CommoditiesSellFrame.item = None
+        click(row)
+        g.TIERS[a] = h.lua.eval('{ { 39000, 40, 40 }, { 41000, 20 } }')
+        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
+        assert '现在最低的 3金90银 就是你自己挂的，照这个价挂就行，卖掉到手 3金70银' in chat('放进出售页了')[-1], c.chat[-1]
+        g.AuctionHouseFrame.CommoditiesSellFrame.item = None
+        click(row)
+        g.TIERS[a] = h.lua.table()
+        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
+        assert '现在没有别人在卖' in chat('放进出售页了')[-1] and '数量和价格你自己定' in chat('放进出售页了')[-1], c.chat[-1]
+        h.tick(46)                          # (first because of the search of the sell page)
+        assert any('你正在上架' in t for t in texts()) and buys() == [], 'the watch waits meanwhile'
+        g.AuctionHouseFrame.CommoditiesSellFrame.item, g.REFUSE = None, True
+        click(row)
+        assert chat('没放进出售页')
+        g.REFUSE, g.BAGS = None, h.lua.table()
+        m = len(g.POSTED)
+        row.scripts[b'OnClick'](row)
+        assert chat('背包里没有能上架的') and len(g.POSTED) == m and len(g.SELECTED) == n
+        S.Stop()
+        g.AuctionHouseFrame.CommoditiesSellFrame, g.HELD = None, h.lua.table()
+        assert len(g.FORBIDDEN) == 0, [x.decode() for x in g.FORBIDDEN.values()]
+        print('OK  sell page: a row or its button puts the item into Blizzard\'s sell page, nothing is posted')
 
         # the whole lot has to bring more than one gold: otherwise listed, but no button, no line, no sound
         panel = next(f for f in g.FRAMES.values() if f.tabs)
@@ -706,9 +945,9 @@ def main():
         assert panel.tabs.sell.text.decode() == f'卖（{high} 种高）' and panel.tabs.buy.text.decode() == '收'
         panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
         top = shown()
-        assert top[0].item.id == ids[5] and '你有 12 个' in top[0].note.text.decode() and '低 10%' in top[0].note.text.decode(), top[0].note.text.decode()
+        assert top[0].item.id == ids[5] and '低 10%' in top[0].note.text.decode(), top[0].note.text.decode()
         assert top[1].item.id == ids[39] and '高 58%' in top[1].note.text.decode() and top[1].usual.text.decode() == '25金' and top[1].ceiling.text.decode() == '37金52银', (top[1].note.text.decode(), top[1].ceiling.text.decode())
-        assert not any(r.buy.shown for r in top), 'nothing to buy on the sell page'
+        assert [r.buy.shown for r in top] == [True] + [False] * 11 and top[0].buy.text.decode() == '卖 12 个', 'nothing to buy on the sell page'
         g.TIP = h.lua.table()
         top[0].scripts[b'OnEnter'](top[0])
         tip = '\n'.join(t.decode() for t in g.TIP.values())
@@ -725,8 +964,9 @@ def main():
         print('OK  sell page, wheel, tooltips; waits while Auction Sniper scans')
 
         # 5e. the consumables too: a round is several batch searches, each judged as it comes; the button that filters
-        h.ns.Watchlist.consumables = consumables
-        everything = list(dict.fromkeys(ids + list(consumables.values())))
+        h.ns.Watchlist.consumables, h.ns.Watchlist.skip = consumables, skip
+        everything = list(dict.fromkeys([i for i in ids if i != 14047] + list(consumables.values())))
+        assert 14047 in ids and len(everything) == len(ids) - 1 + sum(1 for i in consumables.values() if i not in ids)
         g.HELD, g.TIERS = h.lua.table(), h.lua.table()
         lines(*[FULL % (i, 235000, 163149) for i in everything])
         g.LOADED = True
@@ -776,10 +1016,11 @@ def main():
         panel.only.scripts[b'OnClick'](panel.only)
         assert panel.only.text.decode() == '看全部' and f'共 {len(everything)} 种' in total()
         m = len(g.ROUNDS)
-        h.tick(20)
+        h.tick(9)
         assert len(g.ROUNDS) == m, 'then the usual pause'
         until(lambda: len(g.ROUNDS) == m + 1, 20, 'the next round')
         until(lambda: not S.Running(), 90, 'no answers at all: it stops')
+        h.tick(12.5)
         assert chat('连续 3 次没读到价格') and not muted()
         print(f'OK  consumables: {len(everything)} items in {parts} searches a round, late and interrupted ones; the filter button')
 
