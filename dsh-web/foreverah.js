@@ -1,4 +1,7 @@
-// Forever AH reader for the wowf tool wow_flip_market (no DSH imports, so it can be unit-tested).
+// Forever AH reader and the buy/sell rules of the wowf tool wow_flip_market (no DSH imports, so it can be unit-tested).
+// Since 2026-12-29 the tool takes its reference prices from Umbral Market first (./umbral.js flipMarket gives them in
+// the shape of this site's market answer); this site is the fallback, and the only one with single auctions (the
+// "ladders") and with hourly prices of a month (./markettimes.js).
 // forever-ah.com publishes a free, read-only JSON API (no key; https://forever-ah.com/api/): hourly snapshots of
 // every auction house from Blizzard's Battle.net API. Its terms: cache what you can, about one request a second,
 // credit "Forever AH" and Blizzard's Battle.net API. So: every request waits its turn (GAP_MS apart), answers are
@@ -70,12 +73,14 @@ export function assess(row) {
   const min = num(cur.min_unit), value = num(st.market_value), sold = num(st.sold_per_day);
   if (!item.name || !(min > 0) || !(value > 0) || !(sold >= MIN_SOLD) || !(st.days_seen >= MIN_DAYS)) return null;
   const hist = num(st.historical_value) > 0 ? st.historical_value : value;
-  const buyRef = Math.min(value, hist), sellRef = Math.max(value, hist);
+  const own = num(st.buy_ref) > 0 ? st.buy_ref : undefined;   // Umbral Market rows: the reference itself (umbral.js)
+  const buyRef = own ?? Math.min(value, hist), sellRef = Math.max(value, hist);
   const net = netOf(buyRef);
   return {
     id: item.item_id, name: item.name, min, p10: num(cur.p10_unit), quantity: num(cur.quantity), value, sold, trend: num(st.trend_pct),
     buyRef, net, roi: net / min - 1, ceiling: Math.floor(net / (1 + ROI_NEAR)),   // the most to pay for 30%
     sellRef, premium: min / sellRef - 1,
+    falling: own === undefined && num(st.trend_pct) <= FALLING_PCT,   // buy_ref already counts yesterday and today
   };
 }
 
@@ -116,9 +121,8 @@ export function lotFromLadder(auctions, a) {
 // falling (those that would qualify go to `wait`); sells by how far the lowest price stands above the reference.
 export function rank(market) {
   const judged = (Array.isArray(market?.rows) ? market.rows : []).map(assess).filter(Boolean);
-  const falling = (a) => a.trend !== undefined && a.trend <= FALLING_PCT;
-  const buys = judged.filter((a) => !falling(a)).sort((a, b) => b.roi - a.roi);
-  const wait = judged.filter((a) => falling(a) && a.roi >= ROI_NEAR).sort((a, b) => b.roi - a.roi);
+  const buys = judged.filter((a) => !a.falling).sort((a, b) => b.roi - a.roi);
+  const wait = judged.filter((a) => a.falling && a.roi >= ROI_NEAR).sort((a, b) => b.roi - a.roi);
   const sells = [...judged].sort((a, b) => b.premium - a.premium);
   return { judged, buys, sells, wait };
 }
@@ -153,9 +157,12 @@ export function withLive(market, live) {
 const minutesAgo = (t, now) => { const m = Math.max(0, Math.round((now - t) / 60000)); return m < 1 ? '刚才' : `${m} 分钟前`; };
 
 // market: the watch request's answer; ladders: Map(item id -> auctions answer, or null when it could not be read);
-// listed: how many items the watchlist has; listDate: when it was last rebuilt; live: the game's prices (withLive)
+// listed: how many items the watchlist has; listDate: when it was last rebuilt; live: the game's prices (withLive).
+// market.source === 'umbral': the numbers are Umbral Market's (umbral.js flipMarket), else this site's
 export function flipMarketText({ market: snapshot, ladders = new Map(), listed, listDate, faction, server = '欧服 PvP', now = Date.now(), live = null }) {
   const age = ago(snapshot?.as_of, now);
+  const um = snapshot?.source === 'umbral';
+  const site = um ? 'Umbral Market umbralmarket.com/forever' : 'Forever AH forever-ah.com';
   const { market, absent } = live ? withLive(snapshot, live) : { market: snapshot, absent: [] };
   const { judged, buys, sells, wait } = rank(market);
   // a buy stands on its lot when the auctions were read; a lowest price with no lot behind it does not count
@@ -175,15 +182,16 @@ export function flipMarketText({ market: snapshot, ladders = new Map(), listed, 
 
   const lines = live ? [
     `买卖行情 · ${server} ${factionZh(faction)}拍卖行（游戏现价对比网上参考价）`,
-    `现价：玩家${minutesAgo(live.at, now)}在拍卖行读到的游戏实时价格（读到 ${live.items.length} 种）；参考价（市场价、历史价、日销量）：Forever AH forever-ah.com，数据来自暴雪 Battle.net API，${age.text}。`,
+    `现价：玩家${minutesAgo(live.at, now)}在拍卖行读到的游戏实时价格（读到 ${live.items.length} 种）；参考价（市场价、历史价、日销量）：${site}，数据来自暴雪 Battle.net API，${age.text}。`,
   ] : [
-    `买卖行情 · ${server} ${factionZh(faction)}拍卖行（Forever AH forever-ah.com，数据来自暴雪 Battle.net API，${age.text}）`,
+    `买卖行情 · ${server} ${factionZh(faction)}拍卖行（${site}，数据来自暴雪 Battle.net API，${age.text}）`,
   ];
   lines.push(
     `范围：固定清单里的 ${listed ?? '?'} 种大交易量常见物品${listDate ? `（${listDate} 按全区日成交额选的）` : ''}，这次 ${judged.length} 种有足够的数据。`,
-    `算法：买，预期卖价取“近 14 天市场价、历史价、下一档挂单价”里最低的再让 ${HAGGLE * 100}%，扣 ${AH_CUT * 100}% 手续费；入手上限是净利正好 ${ROI_NEAR * 100}% 的买价，`
+    `算法：买，预期卖价取“${um ? '近 14 天均价、昨天、今天' : '近 14 天市场价、历史价'}、下一档挂单价”里最低的再让 ${HAGGLE * 100}%，扣 ${AH_CUT * 100}% 手续费；入手上限是净利正好 ${ROI_NEAR * 100}% 的买价，`
       + `净利到 ${ROI_OK * 100}% 标达标（留了余量），${ROI_NEAR * 100}–${ROI_OK * 100}% 标接近，押金不算；低价货要能一次买完（不超过半天销量）才算。`
-      + `卖，最低价比市场价和历史价都高出 ${SELL_OK * 100}% 以上算值得卖。`,
+      + `卖，最低价比市场价和历史价都高出 ${SELL_OK * 100}% 以上算值得卖。`
+      + (um ? '日销是 TSM 统计的真实成交，按这个拍卖行的规模估算。' : ''),
   );
   if (age.min > 150) lines.push(`注意：${live ? '参考价的' : ''}这份快照已经是${age.text.replace('的快照', '')}的，平时每小时更新一次，现在的价格可能差得多。`);
 
@@ -226,8 +234,11 @@ export function flipMarketText({ market: snapshot, ladders = new Map(), listed, 
       + absent.sort((x, y) => y.sold * y.value - x.sold * x.value).slice(0, SHOW_WAIT).map((a) => `${a.name}（item:${a.id}，市场价 ${coins(a.value)}）`).join('、'));
   }
   if (live) lines.push('提醒：现价是玩家刚在拍卖行读到的，参考价是网上的统计。买之前点开物品再看一眼价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。');
-  else lines.push(`提醒：这是 ${age.text}，低价单可能已经被买走，日销量也把撤单算了进去：先在拍卖行核实价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。`);
-  lines.push(SITE);
+  else lines.push(`提醒：这是 ${age.text}，低价单可能已经被买走${um ? '' : '，日销量也把撤单算了进去'}：先在拍卖行核实价格和数量，高于入手上限就不买，第一次做的物品先买少量试卖。买和卖都由玩家自己点。`);
+  if (um) {
+    lines.push('Data by Umbral Market: https://umbralmarket.com/forever');
+    if ([...ladders.values()].some(Boolean)) lines.push(`挂单明细：Forever AH ${SITE}`);
+  } else lines.push(SITE);
   return lines.join('\n');
 }
 
@@ -246,7 +257,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   const stop = () => { clearTimeout(t); reject(signal.reason); };
   signal?.addEventListener('abort', stop, { once: true });
 });
-const retryAfterMs = (r) => {
+export const retryAfterMs = (r) => {
   const v = r?.headers?.get?.('retry-after');
   if (v == null || v === '') return undefined;
   const s = Number(v);
@@ -330,3 +341,7 @@ export function makeApi(fetchImpl = globalThis.fetch, {
     return res.value;
   };
 }
+
+// one queue for everything in this process (index.js, the market tools): the site gets one request a second from us
+let shared;
+export const sharedApi = () => (shared ??= makeApi((...a) => globalThis.fetch(...a)));

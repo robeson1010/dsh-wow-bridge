@@ -50,8 +50,8 @@ local function MarketText(link) return "行情：" .. link .. " 现在多少钱�
 local function CraftText(name) return ("制作利润：%s 现在做什么拿去拍卖行卖最赚钱？"):format(name) end
 -- no item and no profession: the best buys and the best sells right now among the common items DSH watches
 local FLIP_TEXT = "买卖行情：现在最值得买和最值得卖的是什么？"
--- the hours of the day (and weekdays) when those items are cheapest and dearest
-local HOURS_TEXT = "买卖时段：一天里什么时候买、什么时候卖最划算？"
+-- the weekdays and hours when those items are cheapest and dearest
+local HOURS_TEXT = "买卖时段：星期几、几点买卖最划算？"
 QuickMenu.MarketText, QuickMenu.CraftText, QuickMenu.FLIP_TEXT, QuickMenu.HOURS_TEXT = MarketText, CraftText, FLIP_TEXT, HOURS_TEXT
 
 -- ---- the item under the mouse ----
@@ -244,8 +244,14 @@ local function Generate(_, root)
 	end)
 	local hours = root:CreateButton("买卖时段：什么时候买卖最划算", function() Send(HOURS_TEXT) end)
 	hours:SetTooltip(function(tt)
-		GameTooltip_SetTitle(tt, "同一份清单近 30 天的逐小时价格：一天里什么时段最便宜、什么时段最贵。第一次问要等两分钟统计。")
+		GameTooltip_SetTitle(tt, "一周里哪天便宜、哪天贵，一天里几点有没有差别，哪些物品的时段差最明显。第一次问，几点的统计要等两分钟。")
 	end)
+	if ns.MarketIndex then
+		local index = root:CreateButton("大盘曲线：涨跌和星期规律", function() ns.MarketIndex.Open() end)
+		index:SetTooltip(function(tt)
+			GameTooltip_SetTitle(tt, "打开曲线窗口：常用物品和消耗品的整体价格、星期几便宜、现在该不该囤。不用 AI，几秒钟就好。")
+		end)
+	end
 
 	root:CreateDivider()
 	local questions = db and db.questions or {}
@@ -326,7 +332,7 @@ local function ValidPoint(p)
 end
 
 -- ---- "正在回复…" next to the button while a question waits for its answer ----
-local KIND_TEXT = { ask = "正在回复", ping = "正在测试链路", reset = "正在开新对话" }
+local KIND_TEXT = { ask = "正在回复", ping = "正在测试链路", reset = "正在开新对话", watch = "正在取参考价", index = "正在取大盘" }
 
 local function StatusText()
 	local n, secs, kind, receiving = Core.Waiting()

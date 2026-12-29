@@ -1,8 +1,8 @@
 {
   "name": "@local/dsh-wow-bridge",
-  "version": "0.5.12",
+  "version": "0.6.0",
   "private": true,
-  "description": "《魔兽世界：无限》游戏内 [DSH] 频道：提问、翻译、行情和买卖时段（欧服/美服 wowauctions 与 Forever AH，国服 无限图鉴）、地图标记、采购清单；带游戏插件、静音语音和设置页",
+  "description": "《魔兽世界：无限》游戏内 [DSH] 频道：提问、翻译、行情和买卖时段（欧服/美服 wowauctions、Umbral Market 与 Forever AH，国服 无限图鉴）、地图标记、采购清单；带游戏插件、静音语音和设置页",
   "license": "MIT",
   "author": "加拿大雨姐",
   "repository": {
@@ -44,6 +44,9 @@
     "wowauctions.js",
     "foreverah.js",
     "watchlist.js",
+    "consumables.js",
+    "umbral.js",
+    "marketindex.js",
     "markettimes.js",
     "vendors.js",
     "cordis.patch.yml",

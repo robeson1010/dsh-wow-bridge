@@ -39,6 +39,7 @@ Core.Say = Say
 
 -- AI text is untrusted: "|" starts UI escape codes, so it is doubled
 local function Plain(s) return (tostring(s or ""):gsub("|", "||")) end
+Core.Plain = Plain
 
 -- UI escape codes out of a string: colours (|cffRRGGBB, |cnNAME:), |r, textures, atlases, protected strings
 local function StripCodes(s)
@@ -261,6 +262,8 @@ local function RenderToken(kind, body, asked, found)
 		name = strtrim(name)
 		name = name:match("^%[(.*)%]$") or name:match("^【(.*)】$") or name
 		return ItemToken(tonumber(id), name, asked)
+	elseif kind == "curve" then          -- added by the plugin under an answer about the market index
+		return "|cff66ccff|Haddon:DSHChat:index|h[看大盘曲线]|h|r"
 	elseif kind == "loc" or kind == "npc" then
 		local head, label = body:match("^([^|]*)|?(.*)$")
 		label = strtrim(StripCodes(label or ""))
@@ -494,6 +497,7 @@ local function Send(kind, text, links, asked, extra)
 	end
 	local id = NewId()
 	local body = { v = 1, type = kind, id = id, slot = Mailbox.Next(), q = text, ctx = Context() }
+	if kind == "ask" and ns.MarketIndex then body.curve = 1 end   -- its window is there: the plugin may add {{curve:1}}
 	if links and #links > 0 then body.links = links end
 	if type(extra) == "table" then for k, v in pairs(extra) do if body[k] == nil then body[k] = v end end end
 	local req = Json(body)
@@ -536,6 +540,17 @@ end
 function Core:AskLive(text, live)
 	Frame():AddMessage("|cff66ccff[DSH] 你：|r" .. text, R, G, B)
 	Send("ask", text, nil, nil, { live = live })
+end
+
+-- the reference prices for the AH watch (Scanner.lua): answered by the plugin itself, no AI. ids: the player's own
+-- items on top of the watchlist. The answer goes to Scanner.OnLines, nothing is printed.
+function Core:AskLines(ids)
+	return Send("watch", "watch", nil, nil, { ids = ids })
+end
+
+-- the market index and its weekdays (MarketIndex.lua): answered by the plugin itself, no AI; goes to MarketIndex.OnText
+function Core:AskIndex()
+	return Send("index", "index")
 end
 
 -- ---------- translation ----------
@@ -841,15 +856,23 @@ end
 
 function Core.LastBuy() return lastBuy end
 
--- a click on [加进 Auctionator] or [复制译文]
+-- a click on [加进 Auctionator], [复制译文] or [看大盘曲线]
 EventRegistry:RegisterCallback("SetItemRef", function(_, link)
 	local tr = type(link) == "string" and link:match("^addon:DSHChat:tr:(%d+)")
 	if tr then return OnTranslationLink(tr) end
+	if link == "addon:DSHChat:index" then
+		if ns.MarketIndex then ns.MarketIndex.Open() else Core.commands.index() end
+		return
+	end
 	local n = type(link) == "string" and link:match("^addon:DSHChat:buy:(%d+)")
 	if not n then return end
 	local spec = buyLists[tonumber(n)]
 	if spec then AddBuy(spec, false) else Say("这份采购清单太旧了，找不到了：请再问一次 DSH。") end
 end, buyLists)
+
+-- replaced by MarketIndex.lua and Scanner.lua, which an update brings only after the game was closed
+Core.commands.index = function() Say("大盘曲线是新加的窗口：完整退出游戏再进才能用（/reload 不够）。") end
+Core.commands.scan = function() Say("盯盘是新加的功能：完整退出游戏再进才能用（/reload 不够）。") end
 
 -- /dshc buy: add the latest list
 Core.commands.buy = function()
@@ -878,6 +901,21 @@ local function OnPacket(pkt)
 	if e.got >= pkt.parts then
 		local all = {}
 		for i = 1, pkt.parts do all[i] = e.parts[i] or "" end
+		if e.kind == "watch" then
+			pending[pkt.id], late[pkt.id] = nil, nil
+			if ns.Scanner then pcall(ns.Scanner.OnLines, table.concat(all)) end
+			if not next(pending) then Mailbox.SetActive(false) end
+			return
+		end
+		if e.kind == "index" then
+			pending[pkt.id], late[pkt.id] = nil, nil
+			if ns.MarketIndex then
+				local ok, err = pcall(ns.MarketIndex.OnText, table.concat(all))
+				if not ok then Say("大盘曲线显示出错：" .. Plain(err)) end
+			end
+			if not next(pending) then Mailbox.SetActive(false) end
+			return
+		end
 		if e.kind == "translate" then      -- no lists, no map pins: just the translation and its [复制译文]
 			pending[pkt.id], late[pkt.id] = nil, nil
 			local ok, err = pcall(PrintTranslation, table.concat(all), wasLate, e.asked)
@@ -963,7 +1001,9 @@ SlashCmdList.DSHC = function(msg)
 		Say("地图：回答里的 [地图标记] 链接点了才在地图上放游戏自带的标记（问题里说“标到地图”“帮我导航”“带我去”会直接标第一个）")
 		Say("采购清单：DSH 列出要买的材料后，点 [加进 Auctionator] 或打 /dshc buy，才会放进 Auctionator 购物清单「" .. BUY_LIST .. "」（问题里说“加进购物清单”也行）")
 		Say("快捷提问：点 DSH 按钮（“打字提问”可切频道；等回答时按钮旁显示“正在回复…”），或在 按键设置 › DSH 频道 绑快捷键 · /dshc add 问题 · /dshc del 编号 · /dshc list · /dshc button on|off|reset")
-		Say("拍卖行：窗口下方的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏")
+		Say("拍卖行：窗口上方右侧的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏")
+		Say("盯盘：拍卖行窗口上方的 [DSH 盯盘] 每 30 秒左右查一遍常用物品的现价，低于最高收价就提醒，面板里点 [买] 才买 · /dshc scan 查看用法")
+		Say("大盘：/dshc index（或 DSH 按钮的菜单）打开曲线：整体涨跌、星期几便宜；也可以直接问“大盘怎么样”")
 		Say("/dshc chatdiag 查看最近一次切频道的诊断记录")
 	end
 end
@@ -979,7 +1019,11 @@ driver:SetScript("OnUpdate", function()
 	for id, e in pairs(pending) do
 		if e.t and now - e.t > TIMEOUT then
 			pending[id], late[id] = nil, { asked = e.asked, q = e.q, kind = e.kind }
-			Say("等了 150 秒没有回答。桥接程序在运行吗？（/dshc status）")
+			if e.kind == "index" then      -- its window says it; the AH watch does too
+				if ns.MarketIndex then pcall(ns.MarketIndex.OnText, nil) end
+			elseif e.kind ~= "watch" then
+				Say("等了 150 秒没有回答。桥接程序在运行吗？（/dshc status）")
+			end
 		end
 	end
 	if not next(pending) then Mailbox.SetActive(false) end

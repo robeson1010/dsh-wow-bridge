@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { readSettings, serverInfo, factionZh } from './settings.mjs';
+import { INDEX_HEAD, WEEK_HEAD } from '../marketindex.js';
 
 // the npm-global DSH (standalone bridge only; the dsh web plugin runs inside DSH). DSH_BIN overrides it.
 export const DSH_BIN = process.env.DSH_BIN
@@ -51,6 +52,27 @@ export function linkCraftItems(answer, items) {
   }).join('\n');
 }
 
+// Umbral Market's one condition: a visible "Data by Umbral Market" with its address wherever its prices are shown
+// (umbral.js CREDIT ends every tool result that used them). The model may drop the line; then it is put back here.
+// The same for Forever AH, whose single auctions wow_flip_market adds to them.
+const CREDITS = [
+  [/^Data by Umbral Market: https:\/\/\S+$/m, (a) => /Data by Umbral Market/i.test(a) && /umbralmarket\.com\/forever/i.test(a)],
+  [/^挂单明细：Forever AH https:\/\/\S+$/m, (a) => /Forever AH/i.test(a)],
+];
+export function withCredit(answer, toolTexts) {
+  if (!answer.trim()) return answer;
+  const add = CREDITS.filter(([, has]) => !has(answer)).map(([line]) => toolTexts.map((t) => line.exec(t)?.[0]).find(Boolean)).filter(Boolean);
+  return add.length ? [answer.trimEnd(), ...add].join('\n') : answer;
+}
+
+// After an answer that used the market index: {{curve:1}}, which the addon shows as a link that opens the curve window
+// (Core.lua RenderToken, MarketIndex.lua). The model is never told about it.
+const CURVE = '{{curve:1}}';
+export function withCurve(answer, toolTexts) {
+  if (!answer.trim() || !toolTexts.some((t) => t.startsWith(INDEX_HEAD) || t.includes(WEEK_HEAD))) return answer;
+  return `${answer.replaceAll(CURVE, '').trimEnd()}\n${CURVE}`;
+}
+
 // EU / US Forever AH prices per ruleset and faction (plain pages; the part before the id is ignored by the site)
 export const priceUrl = (faction, id = '物品ID', realm = 'forever-eu/pvp-forever-eu') =>
   `https://www.wowauctions.net/auctionHouse/${realm}/${faction === 'Alliance' ? 'alliance' : 'horde'}/x-${id}`;
@@ -64,7 +86,7 @@ export function serverLine(info) {
       + '无限图鉴里别的拍卖行（别的规则集或阵营）的价格不是玩家的拍卖行，不要拿来当行情。';
   }
   return `服务器：${info.label}，${side}。拍卖行按规则集和阵营共用；价格和商机只从网上查：一件物品用 wow_item_market，`
-    + `专业赚钱用 wow_craft_profit（wowauctions.net），只说“行情”或问现在该买什么、卖什么用 wow_flip_market（Forever AH），问什么时候买卖最划算就把它的 view 传 times；`
+    + `专业赚钱用 wow_craft_profit（来源都看工具结果），只说“行情”或问现在该买什么、卖什么用 wow_flip_market（Umbral Market 或 Forever AH，看工具结果），问什么时候买卖最划算就把它的 view 传 times，问大盘、整体涨跌就传 index；`
     + `阵营参数都传 ${info.faction === 'Alliance' ? 'alliance' : 'horde'}，`
     + `这个拍卖行的物品价格页：${priceUrl(info.faction, '物品ID', info.realm)}。`
     + '无限图鉴工具里出现的拍卖价全都是国服的，不是玩家的服务器：玩家没问价格时不要提；提到时必须写成“国服参考价”。';

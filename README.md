@@ -3,7 +3,7 @@
 在《魔兽世界：无限》聊天框里加一个只在本地的 **[DSH] 频道**：在里面提问，由你电脑上的 DeepSeek Harness（DSH）回答，回答显示在聊天框里。
 还能翻译（中文 ↔ 英文），查拍卖行行情和制作利润，在地图上标位置，把要买的材料放进 Auctionator 购物清单。
 
-DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
+DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. While the Auction House is open it can watch about 200 common items for low prices; it buys only when you click. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
 
 ```
 游戏里 /dsh 提问（可以 Shift 点物品）
@@ -14,7 +14,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
   → 插件加载字体、量出宽度读回回答，打印到聊天框（提到的物品变成可点链接）
 ```
 
-不读游戏内存、不模拟按键、不在屏幕上画东西，也不会替你购买或发言。
+不读游戏内存、不模拟按键，不会替你发言。只有你自己点盯盘面板里的 [买]，才会买那一笔；插件不会自动购买、出价、上架或出售。
 
 ## 安装
 
@@ -35,7 +35,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
    - **升级**：dsh web 每 6 小时到 GitHub 检查一次，打开设置页时也会检查。
      - 点“升级到 x”：装好后自动重启 dsh web（重启后的 dsh web 在后台运行，不在原来的终端窗口里）。
      - “有新版本时自动下载安装”（默认开）：在后台装好，不打断你；设置页出现“重启 dsh web”，点了才生效。
-     - 升级后插件会把游戏插件同步到新版本（游戏开着时 `/reload` 生效）。DSH 桌面版由桌面版自己重启。
+     - 升级后插件会把游戏插件同步到新版本（游戏开着时 `/reload` 生效；0.6.0 加了新窗口，要完整退出游戏再进）。DSH 桌面版由桌面版自己重启。
 3. 开游戏，在角色选择界面的插件列表里确认 **DSH 频道** 已启用，进游戏后输入 `/dshc test`。
 
 ## 平时怎么用
@@ -57,12 +57,24 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
     - **行情**：鼠标指着的物品（30 秒内看过的也算）现在多少钱、适合买还是卖。
     - **制作利润**：选专业（你自己的专业排在最前面），问现在做什么拿去拍卖行卖最赚钱。
     - **买卖行情**：在一份大交易量常见物品清单里，现在最值得买和最值得卖的是什么、什么价。价格要在拍卖行核实，买卖自己点。
-    - **买卖时段**：一天里什么时候买、什么时候卖最划算（第一次问要等约两分钟统计）。
+    - **买卖时段**：一周里哪天、一天里几点买卖最划算（第一次问，几点的统计要等约两分钟）。
+    - **大盘曲线**：打开一个小窗口（也可以 `/dshc index`，或者点盯盘面板上的 [大盘曲线]），画出常用物品和消耗品最近 42 天的整体价格、星期几便宜、现在是高是低和一句建议。不用 AI，几秒钟就好。Data by [Umbral Market](https://umbralmarket.com/forever)。
     - 你自己的问题。
   - **拍卖行的 [DSH 买卖] 按钮**（欧服、美服；在拍卖行窗口上方的右侧）：点一下，插件把 40 种常用物品加进拍卖行的**收藏**
     （星标；你自己收藏的不动，`/dshc fav off` 只撤掉 DSH 加的），用拍卖行自己的收藏搜索读出它们**现在的价格**，交给 DSH。
     DSH 用这些游戏里的现价对比网上的参考价（市场价、历史价、日销量），在聊天框列出现在值得买的和值得卖的。
     之后每次打开拍卖行，“购买”页先显示的就是这些收藏和它们的现价。买和卖都由你自己点。
+  - **拍卖行的 [DSH 盯盘] 按钮**（欧服、美服；在 [DSH 买卖] 左边）：点一下开始，每 30 秒左右查一遍 200 种物品的现价（40 种常用物品，加上合剂、药剂、药水、
+    武器油和石头、食物、炸弹、绷带、弹药等消耗品），再点一次或关掉拍卖行就停。面板上的 **[看全部]** 可以换成只看消耗品、只看其他。
+    右边的面板有两页，滚轮翻看，鼠标停在一行上看详情（在售数量、30 天最低和最高价、挂出去能卖掉的比例）：
+    - **收**：现价（比上一轮便宜了就变绿）、平时的价格（14 天均价）、**最高收价**（按参考价让 5% 卖出、再扣 5% 手续费，还能净赚 30% 的买价）、每天真实卖出多少、7 天涨跌。
+      有值得收的，那一行出现 **[买 N 个]**，聊天框提醒一次并响一声（赚不到 1 金的只列出、不提醒；装备和包没有按钮，点那一行自己买）。
+    - **卖**：现价比参考价（14 天均价和长期均价里高的那个）高多少、卖一个到手多少，高出 15% 以上算值得卖；你背包里有的排在前面。
+    - **[买 N 个]**：点一下就买下算好的那几个低价货。总价比鼠标提示里的高，或者一笔超过 100 金，要再点一次 **[确认]**；超过最高收价就不买。游戏不让一次买完的话，会自动改成每次都点两下。
+      **你不点就不会买**；同一种物品买够半天的销量就不再推荐。点一行的其他地方打开暴雪的购买页。
+    扫描只读价格，不调用 AI；你自己搜索、购买、上架，或者 Auction Sniper 在扫描时，它会让开。
+    `/dshc scan add` 或 `del` 加物品链接，增减要盯的物品（最多 20 种）；`/dshc scan sound` 开关声音。
+    参考价：Data by [Umbral Market](https://umbralmarket.com/forever)，读不到时用 [Forever AH](https://forever-ah.com/)。面板下面写着用的是哪个服务器的价格；在设置里换了服务器，要重开盯盘。
   - **回复状态**：问题发出去还没收到回答时，DSH 按钮旁边显示“正在回复… N 秒”（开新对话、链路测试、
     长回答分段到达时也会显示）；回答到了或 150 秒超时后消失。按钮隐藏时不显示。
   - **采购清单（Auctionator）**：问“裁缝现在做什么最赚钱”“做 10 个厚符文布绷带要买什么”这类问题时，DSH 会在回答里附上
@@ -95,17 +107,19 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
 
 - **游戏数据**（物品、掉落、任务、NPC、副本、配方、专业冲级、采集、天赋、地图、传承树）：无限图鉴的 MCP（https://wuxianwow.com/mcp，免费），数据来自国服客户端，名字是中文。
 - **攻略、玩法**：网页搜索（关键词带 wowhead / WoW Forever）。Wowhead 的 /forever/ 页面拒绝自动读取，用搜索摘要。
-- **价格和商机：只从网上查**，按设置页里的服务器和阵营，不用本机插件的数据（Auctionator 只用来接收采购清单）。唯一的例外是拍卖行的 [DSH 买卖] 按钮：它读的是你点按钮那一刻游戏拍卖行里的现价，参考价仍然来自网上：
-  - **欧服、美服**：wowauctions.net（大约每小时扫描一次），插件给 DSH 两个专用工具：
-    - `wow_item_market`：一件物品的最低一口价、市场价、在售数量、30 天中位数和区间、涨跌、日销量、卖店价，
+- **价格和商机：只从网上查**（Data by [Umbral Market](https://umbralmarket.com/forever)、[wowauctions.net](https://www.wowauctions.net/)、[Forever AH](https://forever-ah.com/)），按设置页里的服务器和阵营，不用本机插件的数据（Auctionator 只用来接收采购清单）。例外是拍卖行的 [DSH 买卖] 和 [DSH 盯盘] 按钮：它们读的是游戏拍卖行里的现价，参考价仍然来自网上：
+  - **欧服、美服**：都是大约每小时更新一次，插件给 DSH 三个专用工具。日销量用 Umbral Market 里 TSM 统计的**真实成交**（按你这个拍卖行的规模估算）；
+    另外两个网站把撤单也算成卖出，会高出 5 到 30 倍，只在读不到 Umbral Market 时用。一个来源读不到，会自动换另一个：
+    - `wow_item_market`（价格来自 wowauctions.net）：一件物品的最低一口价、市场价、在售数量、30 天中位数和区间、涨跌、真实成交、倒卖的最高收价、卖店价，
       **商人卖不卖**（无限图鉴的商人货单，玩家在无限服记下的，临时数据），并判断能不能**捡漏卖店**、是**偏低（低吸）**还是**偏高（高抛）**、有没有人**压价/扫货**。例：`/dsh [符文布] 现在适合买吗？`
-    - `wow_craft_profit`：从销量最好的 40 个配方里筛掉有制作冷却的配方，列出盈利排名前 10（不足 10 个就列出全部符合条件的配方），带成本、卖价、利润、日销量、趋势和材料。材料标“商人有卖”的（同样查无限图鉴）不进采购清单，只有一两个商人卖的标“少数商人有”，照常算拍卖行材料。例：`/dsh 裁缝现在做什么最赚钱？`
-    - `wow_flip_market`（数据来自 **Forever AH** forever-ah.com 的公开接口，源头是暴雪 Battle.net API，约每小时一份快照）：
-      只看一份固定清单——全区日成交额最大的 40 种常见物品（布、皮、矿、锭、草药、附魔材料、药水、包，不含武器护甲；`dsh-web/watchlist.js`，用 `node tools/update-watchlist.mjs` 重新生成）。
-      - **现在最值得买的**：预期卖价取“近 14 天市场价、历史价、下一档挂单价”里最低的再让 5%，扣 5% 手续费；“入手上限”是净利正好 30% 的买价，净利到 40% 标“达标”。
-        低价货要能一次买完（不超过半天销量）才算；零星的低价单、市场价在跌的物品不算。没有到入手价的时候，列出离入手上限最近的几种和它们的上限。
+    - `wow_craft_profit`（Umbral Market）：从这个专业里成品和全部材料在拍卖行都有货的配方里，筛掉有制作冷却的，按利润和真实成交列出前 10（几天才卖 1 个的排后面），带成本、卖价、利润、日销量、趋势和材料。材料标“商人有卖”的（同样查无限图鉴）不进采购清单，只有一两个商人卖的标“少数商人有”，照常算拍卖行材料。例：`/dsh 裁缝现在做什么最赚钱？`
+    - `wow_flip_market`（价格来自 Umbral Market，挂单明细和买卖时段来自 Forever AH；源头都是暴雪 Battle.net API，约每小时一份快照）：
+      只看一份固定清单——全区日成交额最大的 40 种常见物品（布、皮、矿、锭、草药、附魔材料、药水等，不含武器护甲；`dsh-web/watchlist.js`，用 `node tools/update-watchlist.mjs` 重新生成）。
+      - **现在最值得买的**：预期卖价取“近 14 天均价、昨天、今天、下一档挂单价”里最低的再让 5%，扣 5% 手续费；“入手上限”是净利正好 30% 的买价，净利到 40% 标“达标”。
+        低价货要能一次买完（不超过半天销量）才算；零星的低价单不算。没有到入手价的时候，列出离入手上限最近的几种和它们的上限。
       - **现在最值得卖的**：最低价比市场价和历史价都高出 15% 以上的。
-      - **买卖时段**（问“什么时候买卖最划算”）：清单近 30 天的逐小时价格，按钟点统计一天里最便宜和最贵的 3 小时时段，以及时段差最明显的物品；满三周数据后加上星期规律。
+      - **大盘**（问“大盘怎么样”“现在是高点还是低点”）：把常用物品、消耗品、药剂和药水、合剂每天的整体价格各连成一条线，说现在的位置、星期规律和建议；回答下面的 **[看大盘曲线]** 打开曲线窗口。
+      - **买卖时段**（问“什么时候买卖最划算”）：先说星期几便宜（Umbral Market 的每日价格，几周都差不多才算规律），再按清单近 30 天的逐小时价格说一天里几点有没有差别，以及时段差最明显的物品。
         结果存在 `%APPDATA%\DSHBridge\market-times.json`，超过一天就在后台重算。
       - **定时报告**：设置页可以打开 **DSH 自带的自动化任务**，每隔 2 小时（间隔可选 1、2、3、4、6、8、12、24 小时）自动看一次“现在什么值得买、什么值得卖”，
         写在 DSH 的对话“魔兽 · #买卖行情（定时）”里。dsh web 开着才会跑；可以在 DSH 的“自动化任务”页面里暂停或删除。
@@ -131,7 +145,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
 
 ## 改回答方式
 
-编辑 `dsh-web/cordis.patch.yml` 里 `preset-wowf` 的 `prefix`（人设），重启 dsh web，然后在游戏里 `/dshc reset`（已有会话保留旧人设，新会话才用新的）。
+编辑 `dsh-web/cordis.patch.yml` 里 `preset-wowf` 的 `prefix`（人设），重启 dsh web 就生效，已有的对话从下一问起也用新的；想从头开始一段对话，在游戏里 `/dshc reset`。
 不要在人设里写两个连续的花括号：那是 DSH 的模板语法，写错会让这个模式的每次请求都报错。
 
 ## 开发

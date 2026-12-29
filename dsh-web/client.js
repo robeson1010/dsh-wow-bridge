@@ -101,14 +101,14 @@ window.__ModuleLoader__.load({ id: '@local/dsh-wow-bridge', factory: (require) =
     const server = h(Section, { title: '服务器和阵营' },
       h(Line, null,
         h('label', null, '服务器 '),
-        h('select', { style: css.select, value: s.server, disabled: !!busy, onChange: (e) => run('server', 'settings', { server: e.target.value }, () => setNote('已保存：各角色下一个问题会开新对话。')) },
+        h('select', { style: css.select, value: s.server, disabled: !!busy, onChange: (e) => run('server', 'settings', { server: e.target.value }, () => setNote('已保存：各角色下一个问题会开新对话。拍卖行的盯盘要关掉再开一次，才用新服务器的价格。')) },
           st.servers.map((x) => h('option', { key: x.key, value: x.key }, x.label))),
         h('label', { style: { marginLeft: '12px' } }, '阵营 '),
-        h('select', { style: css.select, value: s.faction, disabled: !!busy, onChange: (e) => run('faction', 'settings', { faction: e.target.value }, () => setNote('已保存：各角色下一个问题会开新对话。')) },
+        h('select', { style: css.select, value: s.faction, disabled: !!busy, onChange: (e) => run('faction', 'settings', { faction: e.target.value }, () => setNote('已保存：各角色下一个问题会开新对话。拍卖行的盯盘要关掉再开一次，才用新阵营的价格。')) },
           ['auto', 'Horde', 'Alliance'].map((f) => h('option', { key: f, value: f }, factionLabel[f])))),
       h('div', { style: css.muted }, cn
         ? '价格和商机：无限图鉴的拍卖行数据（游戏内采集，每天更新），按规则集和阵营选拍卖行。'
-        : '价格和商机：wowauctions.net 和 Forever AH（都是大约每小时一份快照），按规则集和阵营选拍卖行。'),
+        : '价格和商机：wowauctions.net、Umbral Market（umbralmarket.com/forever）和 Forever AH（都是大约每小时一份快照），按规则集和阵营选拍卖行。'),
       h('div', { style: css.muted }, '“按角色自动”用游戏里当前角色的阵营。'));
 
     // 1b. where the game conversations go in dsh web
@@ -170,7 +170,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-wow-bridge', factory: (require) =
     const when = (iso) => { try { return iso ? new Date(iso).toLocaleString('zh-CN', { hour12: false }) : ''; } catch { return ''; } };
     const market = h(Section, { title: '买卖行情定时报告（DSH 自动化任务）' },
       !mk.available ? h('div', { style: css.warn }, '这个 DSH 没有自动化任务（Schedule）服务，用不了定时报告；游戏里问“行情”仍然可以。')
-      : !mk.supported ? h('div', { style: css.muted }, '只有欧服、美服有这项功能（数据来自 Forever AH）。')
+      : !mk.supported ? h('div', { style: css.muted }, '只有欧服、美服有这项功能（数据来自 Umbral Market 和 Forever AH）。')
       : h(Line, null,
         h('label', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
           h('input', { type: 'checkbox', checked: !!mk.on, disabled: !!busy, onChange: (e) => { const on = e.target.checked; run('market', 'settings', { marketReport: on },
@@ -185,7 +185,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-wow-bridge', factory: (require) =
       mk.on && mk.taskEverySeconds ? h('div', { style: css.warn }, `这个任务在 DSH 里被改成了每 ${Math.round(mk.taskEverySeconds / 360) / 10} 小时一次；在上面重新选一次间隔就按这里的来。`) : null,
       mk.on && mk.missing ? h('div', { style: css.warn }, '定时任务在 DSH 里找不到了：把开关关掉再打开。') : null,
       mk.error ? h('div', { style: css.err }, mk.error) : null,
-      h('div', { style: css.muted }, '用的是 DSH 自带的自动化任务：到时间 DSH 让 AI 查一次那份大交易量常见物品清单，把现在最值得买的、最值得卖的和价格写在对话“魔兽 · #买卖行情（定时）”里（写满一定次数会自动换一个新对话）。价格要你在拍卖行核实，买卖自己点。'),
+      h('div', { style: css.muted }, '用的是 DSH 自带的自动化任务：到时间 DSH 让 AI 查一次那份大交易量常见物品清单，把现在最值得买的、最值得卖的和价格写在对话“魔兽 · #买卖行情（定时）”里（写满一定次数会自动换一个新对话）。价格要你在拍卖行核实，买卖自己点。价格来源：Data by Umbral Market（https://umbralmarket.com/forever）、Forever AH（https://forever-ah.com）。'),
       h('div', { style: css.muted }, '拍卖行数据每小时才更新一次，所以最短 1 小时。每次运行用一次 AI 回答的额度；dsh web 没开着就不跑，下次启动时只补最近错过的一次。也可以在 DSH 的“自动化任务”页面里暂停它；在那里删掉任务等于关掉这个开关。'));
 
     // 5. updates

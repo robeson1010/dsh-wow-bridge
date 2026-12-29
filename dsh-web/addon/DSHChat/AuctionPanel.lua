@@ -181,6 +181,7 @@ local function MakeButton()
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	if ns.Scanner then ns.Scanner.MakeButton(frame, button) end
 end
 AuctionPanel.MakeButton = MakeButton
 

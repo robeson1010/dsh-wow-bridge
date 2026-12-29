@@ -18,6 +18,10 @@ import { answer } from '../dsh-web/lib/answer.mjs';
 import * as MB from '../dsh-web/lib/fontmail.mjs';
 import { readAdvances } from '../dsh-web/lib/ttf.mjs';
 import { findAddOns, syncAddon, addonVersion } from '../dsh-web/lib/setup.mjs';
+import { factionOf } from '../dsh-web/lib/answer.mjs';
+import { readSettings, serverInfo } from '../dsh-web/lib/settings.mjs';
+import { makeUmbral, watchReply, watchText, indexReply } from '../dsh-web/umbral.js';
+import { makeApi } from '../dsh-web/foreverah.js';
 
 const args = process.argv.slice(2);
 const cmd = args[0] && !args[0].startsWith('--') ? args.shift() : 'run';
@@ -73,6 +77,18 @@ async function run() {
 
   let gameUp = false;
   let nextWrite = 1;
+  const umbral = makeUmbral(), foreverAh = makeApi();
+  // the reference prices of the addon's AH watch: no DSH call (--echo: two fixed lines, for the tests)
+  const watchAnswer = (req) => (MODE === 'echo'
+    ? watchText('U', Date.now() / 1000, [{ id: 12360, ref: 235000, ceiling: 163149, cap: 76, more: [152, 240000, 250000, -11.3, 88, 220802, 387403] }, { id: 8170, ref: 1250, ceiling: 866, cap: 2532 }], '欧服 PvP 部落')
+    : watchReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log }));
+  // the market index window, the same way (--echo: three weeks from Monday 7 December 2026, a day without prices)
+  const indexAnswer = (req) => (MODE === 'echo'
+    ? [`I1;${Math.floor(Date.now() / 1000) - 7200};1796601600`, 'H;欧服 PvP 部落',
+      `G;常用物品;40;${Array.from({ length: 21 }, (_, i) => (i === 9 ? '' : 1000 + (i % 7) * 50)).join(',')}`,
+      `G;消耗品;169;${Array.from({ length: 21 }, (_, i) => 1000 - i * 10).join(',')}`,
+      'W;常用物品;1;3,15,35,28,-28,-44,-23', 'W;消耗品;0;-3,3,34,43,-24,-59,-25', 'T;常用物品：7 天 -0.8%。', 'T;今天是周二。'].join('\n')
+    : indexReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), { umbral, log }));
 
   const watch = new GameWatch({
     log,
@@ -123,7 +139,7 @@ async function run() {
     if (asked && Date.now() / 1000 - asked > STALE_S) return log(`丢弃 ${id}：已经过时（${Math.round(Date.now() / 1000 - asked)} 秒前的问题）`);
     const q = String(req.q ?? '');
     log(`收到 ${id}（${via}）${req.type === 'ping' ? '链路测试' : `：${q.slice(0, 60)}${q.length > 60 ? '…' : ''}`}`);
-    const text = await answer(req, { mode: MODE, profile: PROFILE, dataDir: DATA, log });
+    const text = req.type === 'watch' ? await watchAnswer(req) : req.type === 'index' ? await indexAnswer(req) : await answer(req, { mode: MODE, profile: PROFILE, dataDir: DATA, log });
     const parts = MB.splitText(id, text);
     const slot = Math.max(nextWrite, Number.isInteger(req.slot) ? req.slot : 1, 1);
     if (slot + parts.length - 1 > MB.POOL) return log(`回信槽位用完了（需要 ${slot}..${slot + parts.length - 1}）：请完整重启游戏`);

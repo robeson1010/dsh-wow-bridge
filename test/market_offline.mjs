@@ -440,7 +440,7 @@ assert.ok(historyUrl(21, 4306, Date.parse('2026-11-28T10:00:00Z')).startsWith('h
 const hourProf = timeProfile(history(14), 'UTC');
 assert.ok(hourProf.days === 14 && hourProf.cheap.start === 2 && hourProf.dear.start === 19, JSON.stringify(hourProf));
 assert.ok(hourProf.hours[3] === 0.9 && hourProf.hours[20] === 1.1 && hourProf.hours[12] === 1, JSON.stringify(hourProf.hours));
-assert.ok(Math.abs(hourProf.swing - (1.1 / 0.9 - 1)) < 0.002 && hourProf.held === 14 && hourProf.both === 14 && hourProf.weekdays === null, JSON.stringify(hourProf));
+assert.ok(Math.abs(hourProf.swing - (1.1 / 0.9 - 1)) < 0.002 && hourProf.held === 14 && hourProf.both === 14 && hourProf.halves.every((h) => h[3] === 0.9 && h[20] === 1.1) && hourProf.stock.every((x) => x === null), JSON.stringify(hourProf));
 assert.ok(steady(hourProf));
 assert.equal(timeProfile(history(14), 'Asia/Shanghai').cheap.start, 10);            // the same hours on a clock 8 hours ahead
 assert.equal(timeProfile(history(6), 'UTC'), null);                                  // under a week
@@ -451,9 +451,9 @@ assert.ok(flatProf.swing === 0 && !steady(flatProf), JSON.stringify(flatProf));
 // one spike does not make an hour dear (the median over the days)
 const spiky = timeProfile(history(14, (h, d) => (h === 12 && d === 3 ? 5 : 1)), 'UTC');
 assert.equal(spiky.hours[12], 1);
-// weekdays need three of each: 21 days, Saturdays 20% dearer (no drift)
-const weekly = timeProfile(history(21, (h, d) => (new Date(T0 + d * 24 * HOUR).getUTCDay() === 6 ? 1.2 : 1), 0), 'UTC');
-assert.ok(weekly.weekdays && weekly.weekdays[5] === 1.2 && weekly.weekdays[0] === 1, JSON.stringify(weekly.weekdays));
+// the number of auctions: most at 20-22, fewest at 7-9
+const stocked = timeProfile(history(14).map((p, i) => ({ ...p, listings: i % 24 >= 20 && i % 24 <= 22 ? 150 : i % 24 >= 7 && i % 24 <= 9 ? 60 : 100 })), 'UTC');
+assert.ok(stocked.stock[21] === 1.5 && stocked.stock[8] === 0.6 && stocked.stock[0] === 1, JSON.stringify(stocked.stock));
 assert.ok(Math.abs(SWING_FOR_FLIP - 0.4404) < 0.001);
 // a run over the list: failed and thin items are skipped, nothing read at all is an error
 const histApi = async (url) => {
@@ -466,14 +466,25 @@ assert.ok(tStats.items.length === 2 && tStats.failed === 1 && tStats.thin === 1 
 await assert.rejects(collectTimes(histApi, 21, [2], { timeZone: 'UTC' }), /读不到/);
 await assert.rejects(collectTimes(histApi, 21, [3], { timeZone: 'UTC' }), /不够一周/);
 const allItems = overall(tStats.items);
-assert.ok(allItems.cheap.start === 2 && allItems.dear.start === 19 && allItems.weekdays === null, JSON.stringify(allItems));
+assert.ok(allItems.cheap.start === 2 && allItems.dear.start === 19 && allItems.repeats > 0.1 && allItems.swing > 0.1 && allItems.most === null, JSON.stringify(allItems));
 // the text
 const tText = timesText({ stats: tStats, faction: 'horde', now: T0 + 15 * 24 * HOUR + 3 * HOUR });
 assert.ok(tText.startsWith('买卖时段统计 · 欧服 PvP 部落拍卖行（Forever AH forever-ah.com 的逐小时快照') && tText.includes('清单里 2 种物品、近 14 天；时间是这台电脑的时区 UTC；3 小时前算的'), tText);
 assert.ok(tText.includes('整体：一天里 02–05 点最便宜（比当天中位价 -5%），19–22 点最贵（+5%）'), tText);
 assert.ok(tText.includes('有 1 种：') && tText.includes('- Item 1（item:1）：02–05 点最便宜（-10%），19–22 点最贵（+10%），日内价差约 22%，14 天里 14 天成立'), tText);
-assert.ok(!tText.includes('Item 4') && tText.includes('星期：现在只有 14 天的数据') && tText.includes('这次没有哪种到这个水平'), tText);
+assert.ok(!tText.includes('Item 4') && tText.includes('星期几：每日价格（Umbral Market）现在读不到') && tText.includes('这次没有哪种到这个水平'), tText);
 assert.ok(timesText({ stats: tStats, faction: 'alliance', note: 'NOTE' }).split('\n')[1] === 'NOTE');
+// hours that swap places between the halves of the days, or hardly differ: said so, not sold as a pattern
+const swapped = await collectTimes(async () => ({ item: { name: 'S' }, points: history(14, (h, d) => ((h >= 2 && h <= 4) === d < 7 && (h >= 2 && h <= 4 || h >= 19 && h <= 21) ? 0.9 : 1)) }), 21, [1], { timeZone: 'UTC' });
+assert.ok(overall(swapped.items).repeats < 0, JSON.stringify(overall(swapped.items).repeats));
+const swapText = timesText({ stats: swapped, faction: 'horde' }), oldText = timesText({ stats: { ...tStats, items: tStats.items.map(({ halves, ...x }) => x) }, faction: 'horde' });
+assert.ok(!timesText({ stats: { ...tStats, v: undefined }, faction: 'horde' }).includes('整体：'), 'an older file: no verdict that was never checked');
+assert.ok(!swapText.includes('差别不大') && (overall(swapped.items).swing < 0.04 || swapText.includes('对不上，不能当规律')), swapText);
+assert.ok(oldText.includes('但天数还不够，分不清是不是规律') && !oldText.includes('差别不大'), oldText);
+const smallSwing = { ...tStats, items: [{ ...stocked, id: 1, name: 'S', hours: stocked.hours.map((_, h) => (h === 3 ? 0.98 : 1)) }] };
+const smallText = timesText({ stats: smallSwing, faction: 'horde', week: ['【星期几】x', 'CREDIT'] });
+assert.ok(smallText.includes('整体：几点买卖差别不大，') && !smallText.includes('想买就挑便宜的时段') && smallText.includes('挂单：20–23 点最多（比当天中位数 +50%），07–10 点最少（-40%）'), smallText);
+assert.ok(smallText.endsWith('https://forever-ah.com/\n【星期几】x\nCREDIT') && !smallText.includes('星期几：每日价格'), smallText);
 const bigSwing = { ...tStats, items: [{ ...tStats.items[0], swing: 0.5 }] };
 assert.ok(timesText({ stats: bigSwing, faction: 'horde' }).includes('【价差够倒卖】') && timesText({ stats: bigSwing, faction: 'horde' }).includes('这次有 1 种到了这个水平'));
 // the stored file: one entry per auction house
@@ -509,7 +520,7 @@ const timesTool = tools(async () => item.props.pageProps, undefined, countingApi
 const tt1 = await timesTool.execute({ view: 'times' }, {});
 assert.ok(tt1.startsWith('买卖时段统计 · 欧服 PvP 部落拍卖行') && histCalls === 0, tt1);
 const tt2 = await timesTool.execute({ view: 'times', faction: 'alliance' }, {});   // house 18: nothing stored
-assert.ok(tt2.includes('买卖时段统计还没有算过') && tt2.includes('两分钟后再问'), tt2);
+assert.ok(tt2.startsWith('买卖时段统计 · 一天里几点的统计还没有算过') && tt2.includes('两分钟后再问') && tt2.endsWith('星期几：每日价格（Umbral Market）现在读不到，过几分钟再问。'), tt2);
 assert.ok(times.busy(18));
 await times.refresh(18);   // the run that question started
 await new Promise((r) => setImmediate(r));
@@ -522,6 +533,7 @@ assert.ok(tt4.includes('这份统计有点旧了，正在后台重新算') && tt
 await times.refresh(21);
 await new Promise((r) => setImmediate(r));
 assert.ok(times.fresh(times.read(21)));
+assert.ok(!times.fresh({ ...times.read(21), v: undefined }), 'the numbers of an older version are computed again');
 await assert.rejects(tools(async () => item.props.pageProps, undefined, countingApi)[2].execute({ view: 'times' }, {}), /时段统计没有接上/);
 assert.ok(!('wait' in timesTool.parameters));
 fs.rmSync(tmpTimes, { recursive: true, force: true });
@@ -530,7 +542,10 @@ fs.rmSync(timesDir, { recursive: true, force: true });
 // ---- the game's live AH prices (the addon's "DSH 买卖" button; dsh-web/lib/liveprices.mjs) ----
 // the addon's copy of the list is the same list
 const luaList = fs.readFileSync(path.join(HERE, '..', 'dsh-web', 'addon', 'DSHChat', 'Watchlist.lua'), 'utf8');
-assert.deepEqual([...luaList.matchAll(/^\t\t(\d+),/gm)].map((m) => Number(m[1])), WATCH_IDS, 'Watchlist.lua = watchlist.js');
+const { CONSUMABLE_IDS } = await import('../dsh-web/consumables.js');
+const luaIds = (part) => [...part.matchAll(/^\t\t(\d+),/gm)].map((m) => Number(m[1])), cutAt = luaList.indexOf('\tconsumables = {');
+assert.deepEqual(luaIds(luaList.slice(0, cutAt)), WATCH_IDS, 'Watchlist.lua = watchlist.js');
+assert.deepEqual(luaIds(luaList.slice(cutAt)), CONSUMABLE_IDS, 'and consumables.js');
 assert.ok(luaList.includes(`date = "${WATCHLIST_DATE}"`));
 // what the game sends is checked
 const LNOW = Date.parse('2026-11-30T12:00:00Z');

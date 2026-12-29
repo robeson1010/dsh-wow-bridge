@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, '..', 'compact-minimap', 'tools', 'vendor'
 from lupa.lua51 import LuaRuntime  # noqa: E402
 
 PIPE = 'DSHBridgeTest'
-ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'Core.lua', 'QuickMenu.lua', 'Watchlist.lua', 'AuctionPanel.lua']
+ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'Core.lua', 'QuickMenu.lua', 'Watchlist.lua', 'AuctionPanel.lua', 'Scanner.lua', 'MarketIndex.lua']
 
 
 def advances(path):
@@ -484,8 +484,9 @@ def main():
         assert sub[0] == ('button', 'Tailoring  150/300') and sub[1][0] == 'divider', sub   # own profession first, child id 2948 -> 197
         assert '裁缝' not in [s[1] for s in sub[2:]] and len(sub) == 2 + 8, sub           # the other 8, herbalism skipped
         assert labels[9] == ('button', '买卖行情：现在该买什么、卖什么') and labels[10] == ('button', '买卖时段：什么时候买卖最划算'), labels
-        assert labels[11] == ('divider', ''), labels
-        assert text(top[12]).startswith('自定义问题') and top[12].enabled is False and len(top) == 13, labels
+        assert labels[11] == ('button', '大盘曲线：涨跌和星期规律'), labels
+        assert labels[12] == ('divider', ''), labels
+        assert text(top[13]).startswith('自定义问题') and top[13].enabled is False and len(top) == 14, labels
         # A channel selection opens native chat with the slash command and does not send a request.
         channel_items = items(top[1])
         assert [text(x) for x in channel_items] == ['/DSH · DSH 提问', '/S · 说话', '/P · 小队', '/G · 公会']
@@ -560,7 +561,7 @@ def main():
         assert sent_q()['q'] == '买卖行情：现在最值得买和最值得卖的是什么？'
         h.client.clock += 2
         top[10].cb()
-        assert sent_q()['q'] == '买卖时段：一天里什么时候买、什么时候卖最划算？'
+        assert sent_q()['q'] == '买卖时段：星期几、几点买卖最划算？'
         # the hovered-item key binding
         g.HOVER_LINK = link.encode('utf-8')
         g.DSHChat_AskHoveredMarket()
@@ -590,7 +591,7 @@ def main():
         g.SlashCmdList[b'DSHC'](b'add')
         assert any('用法：/dshc add' in l for l in h.client.chat)
         open_menu()
-        custom = items(None)[12]
+        custom = items(None)[13]
         assert text(custom) == '[Empty Thaumaturgy Vesse…' and custom.enabled is not False, text(custom)   # 24 chars; tooltip has it all
         h.client.clock += 2
         custom.cb()
@@ -968,9 +969,9 @@ def main():
                 h.client.clock += 0.05
                 h.g.RUN_DUE()
         # the button is made once Blizzard's AH UI is loaded, under the window next to the tabs
-        h.lua.execute(b'''
+        h.lua.execute('''
           function FIND_WATCHER() for _, f in ipairs(FRAMES) do if f.events and f.events.ADDON_LOADED and f.events.AUCTION_HOUSE_SHOW and not f.events.PLAYER_LOGIN then return f end end end
-          function AH_BUTTONS() local n, b = 0 for _, f in ipairs(FRAMES) do if f.parent == AH_FRAME and f.kind == "Button" then n, b = n + 1, f end end return n, b end''')
+          function AH_BUTTONS() local n, b = 0 for _, f in ipairs(FRAMES) do if f.parent == AH_FRAME and f.kind == "Button" and not (f.text or ""):find("盯盘", 1, true) then n, b = n + 1, f end end return n, b end'''.encode('utf-8'))
         watcher = h.g.FIND_WATCHER()
         watcher.scripts[b'OnEvent'](watcher, b'ADDON_LOADED', b'Blizzard_AuctionHouseUI')
         run(0.1)

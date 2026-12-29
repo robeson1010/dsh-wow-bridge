@@ -16,12 +16,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Intake } from './lib/intake.mjs';
 import { GameWatch, wowPid } from './lib/game.mjs';
-import { prompt as buildPrompt, translatePrompt, factionOf, collectCraftItems, linkCraftItems, serverLine } from './lib/answer.mjs';
+import { prompt as buildPrompt, translatePrompt, factionOf, collectCraftItems, linkCraftItems, withCredit, withCurve, serverLine } from './lib/answer.mjs';
 import * as MB from './lib/fontmail.mjs';
 import { readAdvances } from './lib/ttf.mjs';
 import { findAddOns, addOnsOf, syncAddon, addonState, addonVersion, pickFolder, saveLocalConfig, FLAVOR } from './lib/setup.mjs';
 import { readSettings, serverInfo, SERVERS, FACTIONS } from './lib/settings.mjs';
 import { liveFromRequest, writeLive } from './lib/liveprices.mjs';
+import { sharedUmbral, watchReply, indexReply } from './umbral.js';
+import { sharedApi } from './foreverah.js';
 import { voiceStatus, runVoiceScript } from './lib/voice.mjs';
 import { packageInfo, checkUpdate, newer } from './lib/update.mjs';
 import { restartDshWeb, isDesktopHost } from './lib/restart.mjs';
@@ -428,6 +430,7 @@ export function apply(ctx, config) {
     const sessionId = agent.id;
     let myTurn, answer = '', settled = false, settle;
     const craftCalls = new Set(), craftItems = new Map();
+    const priceCalls = new Set(), priceTexts = [];   // our market tools' results: do they need Umbral Market's credit?
     // token usage of this turn: summed over its model calls; prompt = the last call's full prompt size
     const usage = { steps: 0, uncached: 0, cached: 0, output: 0, prompt: 0 };
     const done = new Promise((resolve) => { settle = (v) => { if (!settled) { settled = true; resolve(v); } }; });
@@ -440,8 +443,12 @@ export function apply(ctx, config) {
       if (ev?.data?.turn !== myTurn) return;
       if (ev.type === 'tool/call' && (ev.data.name === 'wow_craft_profit' || ev.data.name === 'wow_flip_market') && ev.data.callId) {
         craftCalls.add(ev.data.callId);
-      } else if (ev.type === 'tool/result' && craftCalls.has(ev.data.message?.toolCallId) && !ev.data.message.isError) {
-        collectCraftItems(craftItems, textOf(ev.data.message));
+        priceCalls.add(ev.data.callId);
+      } else if (ev.type === 'tool/call' && ev.data.name === 'wow_item_market' && ev.data.callId) {
+        priceCalls.add(ev.data.callId);
+      } else if (ev.type === 'tool/result' && priceCalls.has(ev.data.message?.toolCallId) && !ev.data.message.isError) {
+        priceTexts.push(textOf(ev.data.message));
+        if (craftCalls.has(ev.data.message.toolCallId)) collectCraftItems(craftItems, priceTexts.at(-1));
       } else if (ev.type === 'assistant/message') {
         const t = textOf(ev.data.message); if (t) answer = t;
         const u = ev.data.usage;
@@ -468,7 +475,7 @@ export function apply(ctx, config) {
       } catch (e) { return { answer: '', reason: { kind: 'prompt-rejected', error: e?.code || e?.message } }; }
       const reason = await done;
       if (reason.kind === 'timeout') log(`超时处理：${cancelOurs(agent, requestId, myTurn)}`);
-      return { answer: linkCraftItems(answer, craftItems), reason, turn: myTurn, usage };
+      return { answer: withCurve(withCredit(linkCraftItems(answer, craftItems), priceTexts), priceTexts), reason, turn: myTurn, usage };
     } finally {
       clearTimeout(timer);
       life.signal.removeEventListener('abort', onLife);
@@ -495,7 +502,7 @@ export function apply(ctx, config) {
   // the answer as remembered for a carry-over: 300 chars, but a trailing {{buy:…}} line survives whole (the next
   // question may be "加进购物清单"), and no half token is left at the cut
   function qaAnswer(text) {
-    const a = String(text ?? '').replace(/\s+/g, ' ').trim();
+    const a = String(text ?? '').replace(/\{\{curve:[^{}]*\}\}/g, ' ').replace(/\s+/g, ' ').trim();
     if (a.length <= 300) return a;
     const buys = a.match(/\{\{buy:[^{}]*\}\}/g);
     const buy = buys ? buys[buys.length - 1] : '';
@@ -559,6 +566,9 @@ export function apply(ctx, config) {
     }
   }
 
+  // the reference prices of the addon's AH watch ("DSH 盯盘") and its market index window: no model call, see ./umbral.js
+  const umbral = sharedUmbral(), foreverAh = sharedApi();
+
   // ----- one request -----
   async function handle(req, via) {
     const id = String(req.id);
@@ -572,7 +582,7 @@ export function apply(ctx, config) {
     const chosen = readSettings(cfg.dataDir).faction;
     if (chosen !== 'auto') req.ctx = { ...(req.ctx && typeof req.ctx === 'object' ? req.ctx : {}), faction: chosen };
     const q = String(req.q ?? '');
-    const type = req.type === 'ping' ? 'ping' : req.type === 'translate' ? 'translate'
+    const type = req.type === 'ping' || req.type === 'translate' || req.type === 'watch' || req.type === 'index' ? req.type
       : (req.type === 'reset' || RESET_WORDS.test(q)) ? 'reset' : 'ask';
     // translations get their own session per character: they must not fill the question session's context
     const key = type === 'translate' ? `${charKeyOf(req)}·翻译` : charKeyOf(req);
@@ -593,6 +603,10 @@ export function apply(ctx, config) {
     let text;
     if (type === 'ping') {
       text = `链路正常：语音上行、字体回传都通了。桥接模式：dsh web 插件（预设 ${cfg.preset}，${store.get(key)?.sessionId ? '续接已有对话' : '下个问题开新对话'}）。`;
+    } else if (type === 'watch') {
+      text = await watchReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log });
+    } else if (type === 'index') {
+      text = await indexReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), { umbral, log });
     } else if (type === 'reset') {
       store.drop(key);
       text = '好的，已开新对话：之后的问题不再带之前的上下文（旧对话还在 dsh web 的会话列表里）。';
@@ -603,6 +617,8 @@ export function apply(ctx, config) {
     }
     if (text == null || disposed) return log(`${id}：插件已停止，不写回信`);
     if (!gameUp) return log(`${id}：游戏已退出，不写回信`);
+    // the link to the curve window only for an addon that has the window (an older one would show the token as text)
+    if (req.curve !== 1) text = text.replace(/\n?\{\{curve:1\}\}/g, '');
     const parts = MB.splitText(id, text);
     const slot = Math.max(nextWrite, Number.isInteger(req.slot) ? req.slot : 1, 1);
     if (slot + parts.length - 1 > MB.POOL) return log(`回信槽位用完了（需要 ${slot}..${slot + parts.length - 1}）：请完整重启游戏`);
@@ -719,7 +735,7 @@ export function apply(ctx, config) {
     }
     if (before.server !== after.server || before.faction !== after.faction) {
       const s = serverInfo(after);
-      log(`服务器 ${s.label}，阵营 ${after.faction === 'auto' ? '按角色' : after.faction}：价格来自 ${s.prices === 'wuxianwow' ? '无限图鉴' : 'wowauctions'}；各角色下个问题开新对话`);
+      log(`服务器 ${s.label}，阵营 ${after.faction === 'auto' ? '按角色' : after.faction}：价格来自 ${s.prices === 'wuxianwow' ? '无限图鉴' : 'wowauctions、Umbral Market 和 Forever AH'}；各角色下个问题开新对话`);
       store.rollAll();
       try { ctx.emit('wow-dsh-bridge/settings', after); } catch (e) { log(`通知工具策略失败：${e?.message}`); }
     }
@@ -825,7 +841,7 @@ export function apply(ctx, config) {
       serverLine(info),
       `请调用一次 wow_flip_market（不传 view），faction 传 "${info.faction === 'Alliance' ? 'alliance' : 'horde'}"；不要调用别的工具。`,
       '然后照工具结果写：现在最值得买的（逐行列全：物品、一口价或最低价、有几个、入手上限、预计净利；没到入手价的就写还要再跌多少）、现在最值得卖的（逐行列全：物品、最低价、比市场价高多少、建议挂多少）、先别买的；'
-        + '第一行写这是多久以前的快照，最后注明来源。工具报错就原样说明报错，不要编数据。',
+        + '第一行写这是多久以前的快照，最后注明来源，工具结果里有“Data by Umbral Market”和“挂单明细：Forever AH”那两行就原样抄在最后。工具报错就原样说明报错，不要编数据。',
     ].join('\n');
   }
   const taskOf = async (sch, id) => {

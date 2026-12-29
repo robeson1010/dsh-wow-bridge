@@ -75,7 +75,7 @@ function build() {
       name: pkg.name,
       title: { en: 'WoW Forever [DSH] chat', zh: '魔兽世界 [DSH] 频道' },
       description: {
-        en: 'Ask your DSH from the World of Warcraft Forever chat box: answers, translation, auction prices and buy/sell picks (EU/US: wowauctions and Forever AH; CN: wuxianwow), map pins and shopping lists. Installs the DSHChat game addon and a silent voice from its settings page.',
+        en: 'Ask your DSH from the World of Warcraft Forever chat box: answers, translation, auction prices and buy/sell picks (EU/US: wowauctions, Umbral Market and Forever AH; CN: wuxianwow), map pins and shopping lists. Installs the DSHChat game addon and a silent voice from its settings page.',
         zh: pkg.description,
       },
       icon: `data:image/svg+xml;base64,${svg.toString('base64')}`,

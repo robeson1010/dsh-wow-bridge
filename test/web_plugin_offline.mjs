@@ -138,6 +138,18 @@ const ctx = {
             bus.emit('session/event', agent.session, { type: 'tool/result', data: { turn, message: { toolCallId: callId, content: [{ type: 'text', text: rows }] } } });
             text = '- 强效力量药剂 [Elixir of Strength]：利润 5 银\n- Fire Oil ×2\n- [Ambiguous]\n{{buy:Fire Oil×5|12×10}}';
           }
+          if (q.startsWith('来源测试')) {       // the model drops the credit line of the tool result, or keeps it
+            const callId = `price-${turn}`, credit = 'Data by Umbral Market: https://umbralmarket.com/forever';
+            bus.emit('session/event', agent.session, { type: 'tool/call', data: { turn, callId, name: 'wow_item_market' } });
+            bus.emit('session/event', agent.session, { type: 'tool/result', data: { turn, message: { toolCallId: callId, isError: q.includes('出错'), content: [{ type: 'text', text: `最低一口价 5金\n${credit}` }] } } });
+            text = q.includes('保留') ? `现在 5金。\n${credit}` : '现在 5金。';
+          }
+          if (q === '大盘怎么样') {
+            const callId = `index-${turn}`;
+            bus.emit('session/event', agent.session, { type: 'tool/call', data: { turn, callId, name: 'wow_flip_market' } });
+            bus.emit('session/event', agent.session, { type: 'tool/result', data: { turn, message: { toolCallId: callId, content: [{ type: 'text', text: '大盘指数 · 欧服 PvP 部落拍卖行（Umbral Market，刚刚）\nData by Umbral Market: https://umbralmarket.com/forever' }] } } });
+            text = '在低位，周六再买。';
+          }
           bus.emit('session/event', agent.session, { type: 'assistant/message', data: { turn, usage: { inputTokens: 500, cacheReadTokens: 1000 * turn, outputTokens: 100 }, message: { content: [{ type: 'text', text }] } } });
           bus.emit('session/event', agent.session, { type: 'turn/end', data: { turn, reason: { kind: 'completed' } } });
         }, answerDelay);
@@ -400,13 +412,68 @@ await send({ type: 'ask', q: '普通问题', live: { items: 'nonsense' } });
 await waitSlot(20);
 check(!fs.existsSync(liveFile) && !agents.get(sessions()['Tester-Forever'].sessionId).history.at(-1).includes('游戏现价'), '(p) nothing usable: nothing saved, nothing said');
 
+// (q) the AH watch asks for its price lines: answered from Umbral Market without a model call; when that and Forever AH
+// both fail the addon gets the reason
+{
+  const realFetch = globalThis.fetch, urls = [];
+  let down = false;
+  const day = Math.floor(Date.now() / 86400000) * 86400, days = Array.from({ length: 16 }, (_, i) => day - (15 - i) * 86400);
+  globalThis.fetch = async (url) => {
+    urls.push(String(url));
+    if (down) return new Response('busy', { status: 500 });
+    if (String(url).includes('/houses?')) return Response.json({ sets: [{ set: 'A', ruleset: 'pvp', empty: false, houses: { alliance: 110, horde: 113 }, listings: { alliance: 100, horde: 100 } }] });
+    if (String(url).includes('/items?')) return Response.json({ ts: Date.now() / 1000 - 600, fields: ['id', 'bkey', 'sold_per_day'], rows: [[12360, '', 100], [13468, '', 300]] });
+    if (String(url).includes('/history?')) return Response.json({ days, fields: ['minp', 'mkt', 'med', 'qty'], items: { 12360: days.map(() => [900, 1000, 1000, 5]), 13468: days.map(() => [1, 70000, 1, 1]) } });
+    throw new Error(`unexpected ${url}`);
+  };
+  const before = [...agents.values()].reduce((n, a) => n + a.history.length, 0);
+  await api('settings', { faction: 'Horde' });
+  await send({ type: 'watch', q: 'watch', ids: [13468, -1, 'x'] });
+  const w = await waitSlot(21);
+  check(w?.text?.startsWith('W1;U;') && w.text.includes('\n12360,1000,693,50') && w.text.includes('\n13468,70000,48596,150'), `(q) lines for the list and the player's own item: ${JSON.stringify(w)}`);
+  check(urls.length === 3 && urls.every((u) => u.startsWith('https://umbralmarket.com/api/forever/v1/')) && urls.some((u) => u.includes('set=A&faction=horde')) && urls.some((u) => u.includes('house=113')), `(q) three requests: ${urls}`);
+  check([...agents.values()].reduce((n, a) => n + a.history.length, 0) === before, '(q) no model call');
+  // the curve window's request: from the same read, no model call either
+  await send({ type: 'index', q: 'index' });
+  const x = await waitSlot(22);
+  check(x?.text?.startsWith('E1;Umbral Market 的每日价格还不够两周') && urls.length === 3, `(q) two items are no index, and no new read: ${JSON.stringify(x)}`);
+  check([...agents.values()].reduce((n, a) => n + a.history.length, 0) === before, '(q) no model call for the curve');
+  down = true;
+  await api('settings', { faction: 'Alliance' });
+  await send({ type: 'watch', q: 'watch' });
+  const e = await waitSlot(23);
+  check(e?.text?.startsWith('E1;两个参考价来源现在都读不到'), `(q) both sources down: ${JSON.stringify(e)}`);
+  globalThis.fetch = realFetch;
+}
+
+// (r) Umbral Market's credit: put back when the model drops it, not doubled, not added to an answer without its prices
+{
+  const credit = '现在 5金。\nData by Umbral Market: https://umbralmarket.com/forever', got = [];
+  for (const [i, q] of ['来源测试', '来源测试 保留', '来源测试 出错'].entries()) {
+    await send({ type: 'ask', q });
+    got.push((await waitSlot(24 + i))?.text);
+  }
+  check(JSON.stringify(got) === JSON.stringify([credit, credit, '现在 5金。']), `(r) the credit line: ${JSON.stringify(got)}`);
+}
+
+// (s) an answer about the market index gets the link that opens the curve; it is not remembered as part of the answer
+{
+  await send({ type: 'ask', q: '大盘怎么样', curve: 1 });
+  const a = await waitSlot(27);
+  check(a?.text === '在低位，周六再买。\nData by Umbral Market: https://umbralmarket.com/forever\n{{curve:1}}', `(s) ${JSON.stringify(a)}`);
+  check(!JSON.stringify(sessions()).includes('curve'), '(s) the link is not remembered');
+  await send({ type: 'ask', q: '大盘怎么样' });
+  const b = await waitSlot(28);
+  check(b?.text === '在低位，周六再买。\nData by Umbral Market: https://umbralmarket.com/forever', `(s) an addon without the window: ${JSON.stringify(b)}`);
+}
+
 // (e) dispose in the middle of a question: no slot is written
 answerDelay = 1500;
 await send({ type: 'ask', q: '卸载时的问题' });
 await sleep(300);
 for (const d of ctx.disposers) await d();
 await sleep(2500);
-check(readSlot(21) === null, '(e) no mailbox write after the plugin was disposed');
+check(readSlot(29) === null, '(e) no mailbox write after the plugin was disposed');
 
 // (g) nothing escaped as an uncaught exception or unhandled rejection
 check(fatal.length === 0, `(g) no uncaught exceptions / unhandled rejections${fatal.length ? `: ${fatal.join(' | ')}` : ''}`);
