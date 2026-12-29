@@ -373,7 +373,7 @@ def main():
         texts = lambda: [f.text.decode() for f in g.FRAMES.values() if isinstance(f.text, bytes) and f.shown is not False]
         g.LOADED = True
 
-        def start(tiers=find, price=30000, line=FULL % (a, 47000, 32629)):
+        def start(tiers=find, price=30000, line=FULL % (a, 47000, 32629), units=28):
             """a fresh watch with one find of item a, its row shown long enough to click"""
             S.Stop()
             c.clock += 13 * 3600            # what was bought before no longer counts
@@ -388,7 +388,9 @@ def main():
             k = len(g.CHECKED)
             until(lambda: len(g.CHECKED) == k + 1, 5, 'its tiers')
             g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', a)
-            assert row_of(a).buy.text.decode() == '买 28 个', row_of(a).buy.text
+            if units is None:
+                return row_of(a)
+            assert row_of(a).buy.text.decode() == f'买 {units} 个', row_of(a).buy.text
             h.tick(1)
             c.chat.clear()
             return row_of(a)
@@ -633,6 +635,31 @@ def main():
         c.clock += 61                       # "已买 28 个" stands for a minute
         reread('{ { 30000, 901 }, { 46000, 5 } }', 906)
         assert '低价货 901 个，太多' in row_of(a).note.text.decode(), row_of(a).note.text.decode()
+        S.Stop()
+
+        # the whole lot has to bring more than one gold: otherwise listed, but no button, no line, no sound
+        panel = next(f for f in g.FRAMES.values() if f.tabs)
+        for price, gain in ((31900, '96银14铜'), (31514, '1金')):
+            sounds = g.SOUNDS
+            c.chat.clear()
+            row = start('{ { %d, 1 }, { 46000, 5 } }' % price, price, units=None)
+            h.tick(2)
+            assert not row.buy.shown and f'整批只赚 {gain}' in row.note.text.decode(), row.note.text.decode()
+            g.TIP = h.lua.table()
+            row.scripts[b'OnEnter'](row)
+            tip = '\n'.join(t.decode() for t in g.TIP.values())
+            assert f'全买下来约赚 {gain}，不超过 1金，所以不提示' in tip, tip
+            assert not chat('可以收') and g.SOUNDS == sounds and panel.tabs.buy.text.decode() == '收', c.chat[-3:]
+            click(row)
+            assert buys() == []
+        c.chat.clear()
+        row = start('{ { 31513, 1 }, { 46000, 5 } }', 31513, units=1)
+        assert '赚 1金' in row.note.text.decode() and panel.tabs.buy.text.decode() == '收（1 笔）', panel.tabs.buy.text.decode()
+        click(row)
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 31600, 31600)
+        h.tick(0.25)
+        assert buys() == [f'start {a} 1', 'cancel'] and chat('整批赚不到 1金 了'), 'dearer than shown: no longer worth it, nothing paid'
+        print('OK  a lot that brings one gold or less has no button and is not announced')
         S.Stop()
 
         # an item added while the lines are on their way is asked for right after; a line of 0 copper is no line

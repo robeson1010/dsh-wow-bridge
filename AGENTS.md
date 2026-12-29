@@ -102,7 +102,7 @@
 - 重启（`lib/restart.mjs`，参考 dsh-pocket 的做法自己写的）：起一个分离的 node 助手进程，等 dsh web 的端口空出来再用同一条命令行
   重新启动 dsh web（后台运行，输出在临时目录 `dsh-wow-bridge-restart-*.log`），旧进程随后退出。DSH 桌面版（Electron）不做。
 - **插件不准自己建 DSH 工作区**：0.5.0 每次启动都注册“魔兽世界无限服”，玩家删了又冒出来。现在只用设置页选的已有工作区（config.json `workspaceId`），
-  启动时把以前在 `<dataDir>\workspace` 注册的那个移除一次（移除工作区不删对话和文件）。
+  启动时把以前在 `<dataDir>\workspace` 注册的那个移除（玩家在设置页选了它就不动；移除工作区不删对话和文件）。
 - **Claude 桌面版是打包应用**：在它里面跑的工具往 `%APPDATA%` 写文件会被 Windows 重定向到 `%LOCALAPPDATA%\Packages\Claude_…\LocalCache\Roaming`，
   dsh web 看不到。要改 config.json 就让用户在设置页里改，别从这里直接写。
 - `%APPDATA%\DSHBridge\update.json` 记着装好的新版本：运行中的版本比它旧就在设置页显示“重启 dsh web”；新版本起来后显示一次“已升级到 x”并删掉它。
@@ -119,7 +119,10 @@
   `parseMarketIndex` 校验。Git 索引里的图标只能内联或用 https 绝对地址，所以 `market/icon.svg` 内联成 data URL（≤32 KiB）。
   `repository` 不写 `directory`：写成本包目录时 DSH 会跳过仓库 README，而 `dsh-web/` 里没有 README。
 - **`engines.dsh` 决定能不能装、能不能启动**：DSH 安装时和每次启动时都按它检查（semver，`includePrerelease`），
-  不符合就拒载，除非玩家给这个确切版本开例外。现在是 `>=0.2.2-rc.5 <0.4.0`；DSH 出 0.4 前要先在新版上跑通再放宽。
+  不符合就拒载，除非玩家给这个确切版本开例外。现在是 `>=0.2.2-rc.5 <0.5.0`（2026-12-29 在 0.4.0-rc.1 上跑通）；DSH 出 0.5 前要先在新版上跑通再放宽。
+  注意 `<0.5.0` 会放行 0.5 的预发布版（alpha、rc），这是有意的：拒载的话自动升级也跑不了，修好的版本送不到。所以 0.5 第一个预发布版一出来就要测。
+  **跑通要真跑**：单独的 `DSH_HOME`、端口、`DSHB_DATA_DIR`、管道名和假游戏目录起一个 dsh web，`DEEPSEEK_BASE_URL` 指向本机的假模型，看它收到的工具表（应当只有放行的约 20 个，外加去不掉的 `cua_run_code`）和 CPU（不能一直占满）。先读 DSH 自带的 `docs/upgrade-guide/`。
+  已经踩过的：0.3 把 `ctx.tools.definitions()` 改名 `getAll()`，隐藏工具悄悄失效两周，每个问题 4.6 万 token、每问一句都开新对话；0.4 的 `restrict()` 对去不掉的工具不再报错，重复隐藏会死循环（所以每个名字只隐藏一次）；0.4 的工作区没有 `path`，目录在 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)`。
   DSH 升级可能改配置字段名（0.3.0-rc.2 把模型的 `imageMaxBytes` 改成 `imageTargetBytes`，旧名让 DeepSeek 适配器起不来，
   所有提问报 `no adapter registered for provider "deepseek-official"`），升级后先用 `--dump-config-schema` 核对 `cordis.patch.yml` 里的各行。
 
@@ -188,6 +191,7 @@
   客户端要是不许自动确认（ADDON_ACTION_FORBIDDEN / BLOCKED），记下 `DSHChatDB.ah.twoClicks`，以后都点两下。付款后没回音不重试，叫玩家看邮箱。
   买过的件数记在 `taken`，从“一次最多收半天销量”里扣。一行刚换物品 0.7 秒内按钮不认（列表会重新排序，防止点错）。装备、包这类逐件拍卖的不给按钮，点行进暴雪的购买页。
   没买到就马上重读那件物品的挂单。ForeverAuctionSniper 扫描时（`ForeverAuctionSniper.Scanner.running`）盯盘让开并写明；没有使用它的代码。
+- **整批利润超过 1 金（`MIN_PROFIT`，用户 2026-12-29 定的）才给 [买]、才提醒、才算进“收（N 笔）”**：`OnTiers` 在 `Judge` 之后把不够的改成 `small`，`Judge` 本身不变（要和 `lotFromLadder` 一致）。点了以后总价涨到赚不够 1 金的，也不买。
 - 面板分“收”“卖”两页：卖页 = 现价比 14 天均价和长期均价里高的那个高多少（和 `wow_flip_market` 的“值得卖”同一条线，15%），背包里有的排前面（`GetItemCount`）。
 - 一轮里没读到的物品（客户端没加载过资料的，批量查价会漏掉：2026-12-29 游戏里 40 种只回 28 种，漏的全是新加进清单的）：开始时先加载资料（最多等 5 秒），还漏的逐个查（每轮 5 种，每种隔 2 分钟）。
 - 盯的物品 = 清单 40 种（`watchlist.js`）+ 消耗品（`consumables.js`，2026-12-29 按用户要求加入）+ 玩家用 `/dshc scan add` 加的最多 20 种，现在共 200 种。

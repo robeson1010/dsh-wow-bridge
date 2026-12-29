@@ -1002,7 +1002,7 @@ SlashCmdList.DSHC = function(msg)
 		Say("采购清单：DSH 列出要买的材料后，点 [加进 Auctionator] 或打 /dshc buy，才会放进 Auctionator 购物清单「" .. BUY_LIST .. "」（问题里说“加进购物清单”也行）")
 		Say("快捷提问：点 DSH 按钮（“打字提问”可切频道；等回答时按钮旁显示“正在回复…”），或在 按键设置 › DSH 频道 绑快捷键 · /dshc add 问题 · /dshc del 编号 · /dshc list · /dshc button on|off|reset")
 		Say("拍卖行：窗口上方右侧的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏")
-		Say("盯盘：拍卖行窗口上方的 [DSH 盯盘] 每 30 秒左右查一遍常用物品的现价，低于最高收价就提醒，面板里点 [买] 才买 · /dshc scan 查看用法")
+		Say("盯盘：拍卖行窗口上方的 [DSH 盯盘] 每 30 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒，面板里点 [买] 才买 · /dshc scan 查看用法")
 		Say("大盘：/dshc index（或 DSH 按钮的菜单）打开曲线：整体涨跌、星期几便宜；也可以直接问“大盘怎么样”")
 		Say("/dshc chatdiag 查看最近一次切频道的诊断记录")
 	end

@@ -119,7 +119,7 @@ window.__ModuleLoader__.load({ id: '@local/dsh-wow-bridge', factory: (require) =
         h('select', { style: css.select, value: s.workspaceId || '', disabled: !!busy,
           onChange: (e) => run('ws', 'settings', { workspaceId: e.target.value }, () => setNote('已保存：各角色下一个问题会在这里开新对话。')) },
           h('option', { value: '' }, '不放进工作区'),
-          wsList.map((w) => h('option', { key: w.id, value: w.id }, `${w.title}（${w.path}）`)))),
+          wsList.map((w) => h('option', { key: w.id, value: w.id }, w.path ? `${w.title}（${w.path}）` : w.title)))),
       h('div', { style: css.muted }, '游戏里的提问在 dsh web 里是一个个对话（“魔兽 · 角色名”）。选一个已有的工作区，它们就排在那个工作区下面；插件不会自己建工作区。'));
 
     // 2. game folder

@@ -143,6 +143,41 @@ await tick();
 assert.equal(layer.agent.size + layer.preset.size + guards.length, 0, 'everything lifted on unload');
 assert.deepEqual(warns, []);
 
+// ---- DSH 0.3 / 0.4: definitions() is now getAll(), and restrict() accepts any name without hiding an agent's own tools.
+// With 0.3 nothing was hidden for two weeks; a deny repeated for a tool that stays would never end. ----
+{
+  const on = new Map(), offs = [], hidden = { preset: new Set(), agent: new Set() };
+  const seen = new Set([...GLOBAL, ...PRESET]);
+  let restricts = 0;
+  const fire = (ev, ...a) => (on.get(ev) ?? []).forEach((fn) => fn(...a));
+  const restrict = (bucket) => ({ deny }) => {
+    if (++restricts > 40) { console.error('endless loop: a tool that stays visible is denied again and again'); process.exit(1); }
+    const r = new Set(deny); hidden[bucket].add(r); fire('tools/change');
+    return () => { hidden[bucket].delete(r); fire('tools/change'); };
+  };
+  const has = (b, n) => [...hidden[b]].some((r) => r.has(n));
+  const sees = () => [...seen].filter((n) => !has('preset', n) && !has('agent', n)).concat('cua_run_code');
+  const a4 = { id: 's4', ctx: { tools: { restrict: restrict('agent') } } };
+  apply({
+    ...ctx,
+    tools: { guard: () => {}, restrict: restrict('preset'), getAll: (scope) => (scope ? sees() : GLOBAL).map((name) => ({ name })) },
+    on: (ev, fn) => { if (!on.has(ev)) on.set(ev, []); on.get(ev).push(fn); },
+    effect: (fn) => { offs.push(fn()); },
+    get: (n) => (n === 'agentPresets' ? { composedPreset: () => 'wowf' } : n === 'agents' ? { list: () => [a4] } : undefined),
+  });
+  fire('agent/created', { agent: a4 });
+  for (let i = 0; i < 5; i++) await tick();
+  assert.deepEqual(sees().sort(), ['cua_run_code', 'mcp__wuxianwow__search', 'web_fetch', 'web_search'], '0.4: everything else is hidden');
+  assert.ok(denial({ name: 'cua_run_code', arguments: {} }), 'computer control is refused');
+  const before = restricts;
+  seen.add('mcp__wuxianwow__late'); fire('tools/change'); await tick();
+  assert.ok(!sees().includes('mcp__wuxianwow__late') && restricts === before + 1, '0.4: a late tool costs one deny');
+  for (const off of offs) if (typeof off === 'function') off();
+  await tick();
+  assert.equal(hidden.agent.size + hidden.preset.size, 0, '0.4: lifted on unload');
+  assert.deepEqual(warns, []);
+}
+
 // ---- prompt() ----
 assert.equal(factionOf({}), 'Horde');
 assert.equal(factionOf({ faction: 'Alliance' }), 'Alliance');

@@ -307,19 +307,24 @@ export function apply(ctx, config) {
     } catch (e) { log(`工作区：${e?.message}`); }
     return undefined;
   }
+  // a workspace's folder: `path` up to DSH 0.3, since 0.4 the main directory of its environment
+  const folderOf = (w) => { try { return w.path ?? registry().environments.mainDirectory(w.defaultEnvironmentId); } catch { return undefined; } };
   const workspaces = () => {
-    try { return (registry()?.list() ?? []).map((w) => ({ id: w.id, title: w.title, path: w.path })); } catch { return []; }
+    try { return (registry()?.list() ?? []).map((w) => ({ id: w.id, title: w.title, path: folderOf(w) })); } catch { return []; }
   };
 
   // 0.5.0 registered a workspace "魔兽世界无限服" at <dataDir>/workspace on every start. Remove that registration once
-  // (only that exact folder; DSH never deletes sessions or files when a workspace is removed).
+  // (only that exact folder, and not when the player picked it on the settings page; DSH never deletes sessions or
+  // files when a workspace is removed).
   async function removeOldWorkspace() {
     const reg = registry();
     if (!reg?.list || !reg?.delete) return;
     const mine = path.resolve(workCwd).toLowerCase();
+    const picked = localConfig(cfg.dataDir).workspaceId ?? cfg.workspaceId;
     for (const w of reg.list()) {
+      if (w.id === picked) continue;
       let p = '';
-      try { p = path.resolve(w.path).toLowerCase(); } catch { continue; }
+      try { p = path.resolve(folderOf(w)).toLowerCase(); } catch { continue; }
       if (p !== mine) continue;
       const n = w.sessionIds?.length ?? 0;
       try { if (await reg.delete(w.id)) log(`移除了插件以前建的工作区「${w.title}」（${n} 个对话移到未分组，文件和对话都还在）`); }
@@ -533,6 +538,8 @@ export function apply(ctx, config) {
     const u = r.usage ?? {};
     log(`会话 ${agent.id} 第 ${r.turn ?? '?'} 轮：${r.reason.kind}，${((Date.now() - t0) / 1000).toFixed(1)} 秒`
       + (u.steps ? `；${u.steps} 次调用，提示 ${u.prompt} token（未缓存 ${u.uncached}，缓存 ${u.cached}），输出 ${u.output}` : ''));
+    // DSH 0.3 broke the hiding of tools and for two weeks every question opened a new conversation: say so
+    if (r.turn === 1 && u.steps && u.steps <= 2 && u.prompt >= cfg.rolloverTokens) log(`警告：第一个问题就用了 ${u.prompt} token（上限 ${cfg.rolloverTokens}）：每个问题都会开新对话，多半是多余的工具没有隐藏（wowf-tool-policy.js）`);
     if (r.reason.kind === 'completed' || r.reason.kind === 'max-tokens') {
       const now = store.get(key);
       if (now?.sessionId === agent.id && !now.pending) {   // not reset meanwhile

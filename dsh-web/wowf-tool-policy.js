@@ -150,7 +150,18 @@ export function denial(exec) {
 }
 
 export function apply(ctx) {
-  const warn = (m) => { try { ctx.logger?.warn?.(`wowf-tool-policy: ${m}`); } catch { /* logging only */ } };
+  // each message once, on the console of dsh web too: with DSH 0.3 hiding failed for two weeks without anybody seeing it
+  const said = new Set();
+  const warn = (m) => {
+    try {
+      if (said.has(m)) return;
+      said.add(m);
+      console.error(`[wow-dsh-bridge] wowf-tool-policy: ${m}`);
+      ctx.logger?.warn?.(`wowf-tool-policy: ${m}`);
+    } catch { /* logging only */ }
+  };
+  // the tools a scope sees; DSH 0.3 renamed definitions() to getAll()
+  const toolNames = (agent) => (typeof ctx.tools.definitions === 'function' ? ctx.tools.definitions(agent) : ctx.tools.getAll(agent)).map((d) => d.name);
   const ours = (agent) => {
     try { return ctx.get('agentPresets')?.composedPreset(agent.ctx) === PRESET_ID; } catch { return false; }
   };
@@ -188,36 +199,42 @@ export function apply(ctx) {
     } catch (err) { warn(`slim ${exec?.name}: ${err?.message}`); return decision; }
   });
 
-  // 3. preset-scope deny of GLOBAL names; allowlisted names are never denied
-  let presetOff = null, presetKey = null;
-  const syncPresetDeny = () => {
-    const off = offRegion();
-    const names = ctx.tools.definitions().map((d) => d.name).filter((n) => hideable(n, off)).sort();
-    const key = names.join('\n');
-    if (key === presetKey) return;
-    const prev = presetOff;
-    presetKey = key;
-    presetOff = names.length ? ctx.tools.restrict({ deny: names }) : null;
-    if (prev) { try { prev(); } catch { /* already gone */ } }
+  // Each name is denied once per scope and then never tried again (`done`): every restrict() emits tools/change, which
+  // sweeps again, so a tool that stays visible after its deny (an agent's own; DSH 0.4 does not refuse those) would keep
+  // dsh web in an endless loop.
+  const entry = () => ({ offs: [], done: new Set() });
+  const undo = (e) => { for (const off of e.offs) { try { off(); } catch { /* already gone */ } } };
+  const deny = (e, tools, names) => {
+    const extra = names.filter((n) => !e.done.has(n));
+    for (const n of extra) e.done.add(n);
+    if (!extra.length) return;
+    try { e.offs.push(tools.restrict({ deny: extra })); return; } catch { /* DSH before 0.4: one name is agent-own */ }
+    for (const n of extra) {
+      try { e.offs.push(tools.restrict({ deny: [n] })); } catch (err) {
+        // before 0.4 an agent's own tools cannot be denied: left to the guard. Since then nothing should fail here.
+        if (typeof ctx.tools.definitions !== 'function') warn(`deny ${n}: ${err?.message}`);
+      }
+    }
   };
 
-  // 2. per-agent deny. Agent-own tools cannot be restricted from any scope: they go to `skip`, left to the guard.
-  const perAgent = new Map();   // Agent -> { offs, skip }
+  // 3. preset-scope deny of GLOBAL names; allowlisted names are never denied
+  let preset = entry();
+  const syncPresetDeny = () => {
+    const off = offRegion();
+    deny(preset, ctx.tools, toolNames().filter((n) => hideable(n, off)).sort());
+  };
+
+  // 2. per-agent deny
+  const perAgent = new Map();   // Agent -> entry
   const lift = (agent) => {
     const e = perAgent.get(agent);
     perAgent.delete(agent);
-    for (const off of e?.offs ?? []) { try { off(); } catch { /* agent gone */ } }
+    if (e) undo(e);
   };
   const hide = (agent) => {
-    let e = perAgent.get(agent);
-    if (!e) perAgent.set(agent, (e = { offs: [], skip: new Set() }));
     const off = offRegion();
-    const extra = ctx.tools.definitions(agent).map((d) => d.name).filter((n) => hideable(n, off) && !e.skip.has(n));
-    if (!extra.length) return;
-    try { e.offs.push(agent.ctx.tools.restrict({ deny: extra })); return; } catch { /* some name is agent-own */ }
-    for (const n of extra) {
-      try { e.offs.push(agent.ctx.tools.restrict({ deny: [n] })); } catch { e.skip.add(n); }
-    }
+    if (!perAgent.has(agent)) perAgent.set(agent, entry());
+    deny(perAgent.get(agent), agent.ctx.tools, toolNames(agent).filter((n) => hideable(n, off)));
   };
 
   let busy = false;   // our own restrict() calls re-emit tools/change synchronously
@@ -254,16 +271,15 @@ export function apply(ctx) {
       if (now === region) return;
       region = now;
       for (const a of [...perAgent.keys()]) lift(a);
-      presetKey = null;
+      undo(preset);
+      preset = entry();
       sweep();
     } catch (err) { warn(`settings: ${err?.message}`); }
   });
   ctx.effect(() => () => {
     disposed = true;
     for (const a of [...perAgent.keys()]) lift(a);
-    if (presetOff) { try { presetOff(); } catch { /* ignore */ } }
-    presetOff = null;
-    presetKey = null;
+    undo(preset);
   }, 'wowf: lift tool restrictions');
   sweep();
 }

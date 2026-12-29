@@ -46,7 +46,9 @@ const routes = {};
 // DSH's workspace registry: the player's own "魔兽世界" and the one 0.5.0 registered at <dataDir>/workspace
 const wsRecords = new Map([
   ['ws-wow', { id: 'ws-wow', title: '魔兽世界', path: path.join(tmp, 'code'), sessionIds: [] }],
-  ['ws-old', { id: 'ws-old', title: '魔兽世界无限服', path: path.join(dataDir, 'workspace'), sessionIds: [] }],
+  // as DSH 0.4 keeps it: no `path`, the folder belongs to the workspace's environment
+  ['ws-old', { id: 'ws-old', title: '魔兽世界无限服', defaultEnvironmentId: 'env-old', sessionIds: [] }],
+  ['ws-04', { id: 'ws-04', title: '零点四', defaultEnvironmentId: 'env-04', sessionIds: [] }],
 ]);
 const wsCalls = { create: 0, deleted: [] };
 const wsRegistry = {
@@ -54,7 +56,8 @@ const wsRegistry = {
   list: () => [...wsRecords.values()],
   get: (id) => wsRecords.get(id),
   delete: async (id) => { wsCalls.deleted.push(id); return wsRecords.delete(id); },
-  resolveByPath: async (p) => [...wsRecords.values()].find((w) => path.resolve(w.path) === path.resolve(p)),
+  environments: { mainDirectory: (id) => (id === 'env-old' ? path.join(dataDir, 'workspace') : 'D:\\games\\wow') },
+  resolveByPath: async (p) => [...wsRecords.values()].find((w) => w.path && path.resolve(w.path) === path.resolve(p)),
   create: async () => { wsCalls.create++; return { id: 'ws-new' }; },
 };
 // DSH's Schedule service ("自动化任务"): tasks by id, with the calls made
@@ -324,7 +327,7 @@ check(sCN?.text.includes('第1轮') && sidCN !== before, `(l) a new session afte
 check(!calls.where.workspaceId && calls.where.cwd === path.join(dataDir, 'workspace'), `(m) no workspace picked: sessions are outside any workspace: ${JSON.stringify(calls.where)}`);
 const pick = await api('settings', { workspaceId: 'ws-wow' });
 const badWs = await api('settings', { workspaceId: 'ws-none' });
-check(pick.status === 200 && pick.body.settings.workspaceId === 'ws-wow' && pick.body.workspaces.length === 1 && badWs.status === 400,
+check(pick.status === 200 && pick.body.settings.workspaceId === 'ws-wow' && pick.body.workspaces.length === 2 && pick.body.workspaces.every((w) => w.path) && pick.body.workspaces[1].path === 'D:\\games\\wow' && badWs.status === 400,
   '(m) the settings page lists the workspaces and saves the pick');
 await send({ type: 'ask', q: '工作区问题' });
 const sWs = await waitSlot(17);
@@ -474,6 +477,17 @@ await sleep(300);
 for (const d of ctx.disposers) await d();
 await sleep(2500);
 check(readSlot(29) === null, '(e) no mailbox write after the plugin was disposed');
+
+// (m) a workspace at <dataDir>/workspace that the player picked on the settings page stays at the next start
+{
+  fs.writeFileSync(path.join(dataDir, 'config.json'), JSON.stringify({ ...conf(), workspaceId: 'ws-mine' }));
+  wsRecords.set('ws-mine', { id: 'ws-mine', title: '我自己的', defaultEnvironmentId: 'env-old', sessionIds: [] });
+  ctx.disposers.length = 0;
+  apply(ctx, { dataDir, pipeName: PIPE, gameWatch: false, answerTimeoutMs: 3000, staleS: 140, model: MODEL, maxTurns: 3 });
+  await sleep(3400);
+  check(wsRecords.has('ws-mine') && wsCalls.deleted.join() === 'ws-old', `(m) the picked workspace stays: deleted ${wsCalls.deleted.join()}`);
+  for (const d of ctx.disposers) await d();
+}
 
 // (g) nothing escaped as an uncaught exception or unhandled rejection
 check(fatal.length === 0, `(g) no uncaught exceptions / unhandled rejections${fatal.length ? `: ${fatal.join(' | ')}` : ''}`);

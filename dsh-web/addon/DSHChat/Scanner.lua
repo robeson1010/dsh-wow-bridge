@@ -12,7 +12,7 @@
 -- The watch itself only reads. The one thing it can buy is a find, and only on the player's click on that row's
 -- [买 N 个] button (Buy): the server is asked for the total of those N units, and only a total no higher than the one
 -- the button stood for is paid at once. A dearer one (still under the most to pay) or a lot over ONE_CLICK needs a
--- second click; over the most to pay it is dropped. Nothing is posted or favorited; a click on a row opens Blizzard's
+-- second click; over the most to pay, or when the lot would bring no more than MIN_PROFIT, it is dropped. Nothing is posted or favorited; a click on a row opens Blizzard's
 -- own buy page.
 -- It gives way to the player: no search while something is being bought, posted or typed, or within QUIET seconds of
 -- a search of the player's (or of another addon's), or while a buy page is open. A batch search shares its result list
@@ -33,7 +33,7 @@ local LINES_WAIT = 155                       -- Core gives a question up after 1
 local CHECKS, RECHECK = 3, 120               -- tier readings a round; an unchanged find is read again after 2 minutes
 local LOAD_WAIT = 5                          -- seconds to wait for the items' data before the first round
 local SOLOS, SOLO_EVERY, SOLO_KEEP = 5, 120, 300   -- items the batch left out: searches a round; each again after; shown for
-local MIN_PROFIT = 10000                     -- copper: smaller finds are listed, not announced
+local MIN_PROFIT = 10000                     -- copper, the whole lot: only a find that brings more is offered and announced
 local EXTRA_MAX = 20                         -- the player's own items (umbral.js takes as many)
 local BATCH = 40                             -- items one search asks for (that many are known to work in this client)
 local ROWS = 12
@@ -390,7 +390,7 @@ local function Record(b, result)
 end
 
 local function Announce(id, f)
-	if f.kind ~= "lot" or f.profit < MIN_PROFIT or (said[id] and f.low >= said[id]) then return end
+	if f.kind ~= "lot" or (said[id] and f.low >= said[id]) then return end
 	said[id] = f.low
 	local name, link = Name(id)
 	Core.Say(("可以收：%s × %d，单价%s %s，全买约 %s；按 %s 卖出，扣手续费约赚 %s。要买就点盯盘面板里的%s。"):format(
@@ -461,6 +461,7 @@ local function OnTiers(key)
 	if bought[id] and now - bought[id].at > 12 * 3600 then taken[id] = nil end     -- cap is what half a day takes
 	local room = taken[id] and { ref = line.ref, ceiling = line.ceiling, cap = math.max(0, line.cap - taken[id]) } or line
 	local f = ok and tiers[1] and Judge(room, tiers) or { kind = "unread" }
+	if f.kind == "lot" and f.profit <= MIN_PROFIT then f.kind = "small" end     -- listed, without a button
 	f.at, f.price, f.qty, f.gear = now, p.price, p.qty, key and true or nil
 	if ok and tiers[1] and tiers[1][1] > p.price then p.price = tiers[1][1] end     -- the cheaper ones are gone, or the player's own
 	finds[id] = f
@@ -503,6 +504,9 @@ local function OnQuote(total)
 	if not Usable(total) or total <= 0 then return EndBuy("没买：服务器没给出总价。", true) end
 	if total > b.max then
 		return EndBuy(("没买：%s × %d 现在要 %s，超过最高收价（低价的可能刚被买走）。正在重新读价。"):format((Name(b.id)), b.units, Coins(total)), true)
+	end
+	if total >= b.even then
+		return EndBuy(("没买：%s × %d 现在要 %s，整批赚不到 %s 了。正在重新读价。"):format((Name(b.id)), b.units, Coins(total), Coins(MIN_PROFIT)), true)
 	end
 	if total > GetMoney() then return EndBuy(("没买：要 %s，身上的金币不够。"):format(Coins(total))) end
 	b.total = total
@@ -594,7 +598,8 @@ local function Buy(r, since)
 	if GetMoney() < f.cost then return Core.Say(("金币不够：要 %s。"):format(Coins(f.cost))) end
 	GiveWay()                             -- a search on its way is given up; the Buy tab stays muted until EndBuy
 	phase, checking = nil, nil
-	buying = { id = r.id, units = f.units, cost = f.cost, max = r.line.ceiling * f.units, sell = f.sell, state = "quote", at = now }
+	buying = { id = r.id, units = f.units, cost = f.cost, max = r.line.ceiling * f.units, even = f.cost + f.profit - MIN_PROFIT, sell = f.sell,
+		state = "quote", at = now }
 	local b = buying
 	local ok, err = Call("StartCommoditiesPurchase", r.id, f.units)
 	if not ok and buying == b then EndBuy("没买成：" .. Core.Plain(err)) end
@@ -801,6 +806,7 @@ local function Note(r)
 		return taken[r.id] and (f.units <= r.line.cap or taken[r.id] >= r.line.cap) and ("|cff999999已买 %d 个，够了|r"):format(taken[r.id]) or ("|cffff9f43低价货 %d 个，太多|r"):format(f.units)
 	end
 	if f.kind == "stray" then return ("|cff999999低价 %d 个，赚头不够|r"):format(f.units) end
+	if f.kind == "small" then return ("|cff999999整批只赚 %s|r"):format(Coins(f.profit)) end
 	return "|cffffd100点开看件数|r"
 end
 
@@ -841,6 +847,8 @@ local function RowTooltip(row)
 	add(("最高收价 %s：按 %s 卖出，扣手续费净赚 30%%。一次最多收 %d 个"):format(Coins(l.ceiling), Coins(math.floor(l.ref * (1 - HAGGLE))), l.cap))
 	if f and f.kind == "lot" then
 		add(("低价的 %d 个共约 %s，买下后挂 %s，约赚 %s"):format(f.units, Coins(f.cost), Coins(f.sell), Coins(f.profit)), 0.25, 1, 0.25)
+	elseif f and f.kind == "small" then
+		add(("低价的 %d 个共约 %s，全买下来约赚 %s，不超过 %s，所以不提示"):format(f.units, Coins(f.cost), Coins(f.profit), Coins(MIN_PROFIT)), 0.7, 0.7, 0.7)
 	elseif f and f.kind == "stray" then
 		add("低价的太少，后面几档离得近：买下再挂，赚不到 30%。", 0.7, 0.7, 0.7)
 	end
@@ -871,7 +879,7 @@ local function BuyTooltip(self)
 	GameTooltip:AddLine(f.cost > ONE_CLICK and ("一笔超过 %s：点一下问服务器总价，再点 [确认] 才买。"):format(Coins(ONE_CLICK))
 		or Saved().twoClicks and "点一下问服务器总价，再点 [确认] 才买。"
 		or "点一下就买。总价比这里高的话，会停下来让你再点 [确认]。", 1, 1, 1, true)
-	GameTooltip:AddLine(("超过最高收价（%s 一个）就不买。"):format(Coins(r.line.ceiling)), 0.7, 0.7, 0.7, true)
+	GameTooltip:AddLine(("超过最高收价（%s 一个），或者整批赚不到 %s 了，就不买。"):format(Coins(r.line.ceiling), Coins(MIN_PROFIT)), 0.7, 0.7, 0.7, true)
 	GameTooltip:Show()
 end
 
@@ -1091,7 +1099,7 @@ function Scanner.MakeButton(frame, beside)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
 		GameTooltip_SetTitle(GameTooltip, "DSH 盯盘")
-		GameTooltip:AddLine("每 30 秒左右查一遍常用物品的现价，低于最高收价就提醒你。再点一次或关掉拍卖行就停。", 1, 1, 1, true)
+		GameTooltip:AddLine("每 30 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒你。再点一次或关掉拍卖行就停。", 1, 1, 1, true)
 		GameTooltip:AddLine("扫描只读价格；只有你点面板里的 [买] 才会买。扫描时不调用 AI。", 0.7, 0.7, 0.7, true)
 		GameTooltip:Show()
 	end)
