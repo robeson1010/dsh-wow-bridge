@@ -56,8 +56,7 @@ local rounds, fails, misses = 0, 0, 0        -- in a row: batch searches, single
 local lines, linesAt, askAt, askedAt, linesFrom, linesOf, linesHouse, toldHouse   -- id -> { ref, ceiling, cap, sold, usual, high, trend, rate, lo, hi }
 local askedFor                               -- the player's own items the last request was made for
 local selling = nil                          -- { id, label, at }: just put into the sell page, nothing said yet
-local BUY_ERROR, SELL_WAIT, OLD = 3, 3, 30   -- seconds: from an error while paying to the end of it; for the sell page's own
-                                             -- search; a price this old is shown with its age
+local SELL_WAIT, OLD = 3, 30                 -- seconds: for the sell page's own search; a price this old is shown with its age
 local buying = nil                           -- { id, units, cost, max, sell, state = "quote" | "confirm" | "paying", at, total, auto }
 local taken, bought = {}, {}                 -- units bought with the button this session; { at, units } of the last time
 local view, offset, only = "buy", 0, nil     -- only: nil (all) | "use" (consumables) | "rest"
@@ -584,8 +583,8 @@ local function OnBuyEvent(event, a, b)
 	elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
 		if state == "paying" then Bought() end
 	elseif event == "AUCTION_HOUSE_SHOW_ERROR" and state == "paying" then
-		-- it names no item, so it may be about something else: the purchase's own answer decides, or BUY_ERROR seconds
-		buying.error, buying.errorAt = a, buying.errorAt or GetTime()
+		-- it names no item, so it may be about something else: only the purchase's own answer ends it, or BUY_WAIT (Unsure)
+		buying.error = a
 	elseif event == "COMMODITY_PURCHASE_FAILED" or event == "AUCTION_HOUSE_SHOW_ERROR" then
 		local b = buying
 		if state == "paying" then
@@ -616,16 +615,12 @@ end
 -- the server does not answer, or the second click does not come
 local function WatchBuy(now)
 	local b = buying
-	if b.state == "paying" and b.errorAt and now - b.errorAt > BUY_ERROR then
-		failed = b
-		Record(b, "error " .. tostring(b.error))
-		EndBuy(("没买成：拍卖行没接受（错误 %s）。正在重新读价，看那批货还在不在。"):format(tostring(b.error)), true)
-	elseif b.state == "confirm" then
+	if b.state == "confirm" then
 		if now - b.at > CONFIRM_KEEP then EndBuy("没买：报价过期了。", true) end
 	elseif now - b.at > BUY_WAIT then
-		Record(b, "no answer")
+		Record(b, "no answer" .. (b.error and ", error " .. tostring(b.error) or ""))
 		if b.state == "paying" then Unsure(b) end
-		EndBuy(b.state == "paying" and "没收到购买结果：先看邮箱和金币，再决定要不要重买。" or "没买：服务器没有报价，过一会儿再点。", true)
+		EndBuy(b.state == "paying" and ("没收到购买结果%s：先看邮箱和金币，再决定要不要重买。"):format(b.error and ("（拍卖行报了错误 %s）"):format(tostring(b.error)) or "") or "没买：服务器没有报价，过一会儿再点。", true)
 	end
 end
 
@@ -756,7 +751,8 @@ function Scanner.Running() return on end
 function Scanner.Before(fn)
 	local since = GetTime()
 	local function try()
-		if on and phase == "browse" and GetTime() - since < ANSWER then return C_Timer.After(0.2, try) end
+		local late = owed and owed - GetTime() > LATE - 4     -- given up less than 4 s ago: its answer is probably still to come
+		if (on and phase == "browse" or late) and GetTime() - since < ANSWER then return C_Timer.After(0.2, try) end
 		fn()
 	end
 	if on then foreignAt = since end          -- no new one meanwhile
@@ -782,17 +778,20 @@ function Scanner.Start()
 		"COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE", "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
 		"AUCTION_HOUSE_SHOW_ERROR", "ADDON_ACTION_FORBIDDEN", "ADDON_ACTION_BLOCKED" }) do pcall(listener.RegisterEvent, listener, e) end
 	listener:SetScript("OnEvent", function(_, event, arg, arg2)
-		if not on then return end
-		if selling and event:find("SEARCH_RESULTS") then pcall(Scanner.OnSellSearch, event, arg) end
-		if event == "AUCTION_HOUSE_CLOSED" then return Scanner.Stop("拍卖行关了，盯盘停了。") end
-		local ok, err = true, nil
-		if event == "AUCTION_HOUSE_BROWSE_FAILURE" then
+		if on and event == "AUCTION_HOUSE_BROWSE_FAILURE" then
 			pcall(Keep, "errors", phase == "browse" and "our search failed" or owed and GetTime() < owed and "a search given up failed" or "another search failed")
 		end
 		if phase ~= "browse" and owed and event:find("^AUCTION_HOUSE_BROWSE") and (event == "AUCTION_HOUSE_BROWSE_FAILURE" or muted and not muted.theirs) then
 			owed = nil                    -- the late answer: the Buy tab may listen again
 			UnmuteSoon()
 		end
+		if not on then                    -- kept for that answer only
+			if not owed or GetTime() >= owed then listener:UnregisterAllEvents() end
+			return
+		end
+		if selling and event:find("SEARCH_RESULTS") then pcall(Scanner.OnSellSearch, event, arg) end
+		if event == "AUCTION_HOUSE_CLOSED" then return Scanner.Stop("拍卖行关了，盯盘停了。") end
+		local ok, err = true, nil
 		if buying and not event:find("^AUCTION_HOUSE_BROWSE") and not event:find("SEARCH_RESULTS") then ok, err = pcall(OnBuyEvent, event, arg, arg2)
 		elseif phase == "browse" then
 			if event == "AUCTION_HOUSE_BROWSE_FAILURE" then ok, err = pcall(Failed, GetTime())
@@ -818,7 +817,10 @@ function Scanner.Stop(why)
 	if phase == "browse" then owed = GetTime() + LATE end
 	on, phase, checking, askedAt, holding, buying, selling = false, nil, nil, nil, nil, nil, nil
 	UnmuteSoon()                          -- not inside an event, and not before our last search is answered
-	if listener then listener:UnregisterAllEvents() end
+	if listener then
+		listener:UnregisterAllEvents()
+		if owed and GetTime() < owed then for _, e in ipairs(MUTE) do pcall(listener.RegisterEvent, listener, e) end end     -- to know when it was answered
+	end
 	if panel then panel:Hide() end
 	if button then button:SetText("DSH 盯盘") end
 	if why then Core.Say(why) end
@@ -957,7 +959,7 @@ function Scanner.OnSellSearch(event, arg)
 	if not (key and key.itemID == id or event == "COMMODITY_SEARCH_RESULTS_UPDATED" and arg == id) then return end
 	local ok, low = pcall(Lowest, id, key, GetTime())
 	if ok and low and prices[id] then prices[id].price, prices[id].qty, prices[id].at = low.price, low.qty, low.at end
-	local okt, others = pcall(Tiers, id, key, 0)          -- the first listing that is not the player's own
+	local okt, others = pcall(Tiers, id, key, math.huge)      -- the player's own left out
 	Advise(ok and not low, ok and low and okt and not (others[1] and others[1][1] <= low.price))
 end
 

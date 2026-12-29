@@ -503,9 +503,10 @@ def main():
             if how != 'refused':
                 g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED' if how == 'bought' else b'COMMODITY_PURCHASE_FAILED')
             else:
-                h.tick(3)
-            assert bool(chat('买到了')) == (how == 'bought') and bool(chat('没买成')) == (how != 'bought'), c.chat[-2:]
-            assert how != 'refused' or chat('没接受（错误 3）')
+                h.tick(13)                  # nothing but the error: it may be bought all the same, so no second offer for now
+                assert chat('没收到购买结果（拍卖行报了错误 3）：先看邮箱') and not row_of(a).buy.shown, c.chat[-2:]
+                assert g.DSHChatDB.ah.log[len(g.DSHChatDB.ah.log)].endswith(b'no answer, error 3')
+            assert bool(chat('买到了')) == (how == 'bought') and bool(chat('没买成')) == (how == 'failed'), c.chat[-2:]
             g.DSHChatDB.ah.twoClicks = None
         for event, needle in ((b'COMMODITY_PRICE_UNAVAILABLE', '买不到这么多'), (b'AUCTION_HOUSE_SHOW_ERROR', '没接受'), (None, '没有报价')):
             row = start()
@@ -745,6 +746,18 @@ def main():
                 h.tick(0.25)
                 assert not muted() and failing()
             else:
+                btn.scripts[b'OnClick'](btn)
+                g.WENT = 0                  # [DSH 买卖] right after the stop: our answer is waited for, not taken for its own
+                S.Before(h.lua.eval('function() WENT = WENT + 1 end'))
+                h.tick(1)
+                assert muted() and g.WENT == 0
+                g.FIRE(b'AUCTION_HOUSE_BROWSE_RESULTS_UPDATED')
+                h.tick(0.5)
+                assert not muted() and failing() and g.WENT == 1 and not S.Running()
+                btn.scripts[b'OnClick'](btn)
+                raw(FULL % (a, 47000, 32629))
+                n = len(g.ROUNDS)
+                until(lambda: len(g.ROUNDS) == n + 1, 60, 'started again')
                 btn.scripts[b'OnClick'](btn)
                 h.tick(1)
                 assert muted()
