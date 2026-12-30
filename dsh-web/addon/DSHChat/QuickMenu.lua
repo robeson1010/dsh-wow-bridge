@@ -7,13 +7,14 @@
 -- securecallfunction. The channel picker has a diagnostic for the native chat path.
 local ADDON, ns = ...
 local Core = ns.Core
+local T = Core.T                      -- the auction house entries, in the language picked (the questions stay Chinese)
 
 local QuickMenu = {}
 ns.QuickMenu = QuickMenu
 
 BINDING_HEADER_DSHCHAT = "DSH 频道"
 BINDING_NAME_DSHCHAT_MENU = "打开 DSH 快捷提问菜单"
-BINDING_NAME_DSHCHAT_MARKET = "问行情：鼠标指着的物品"
+BINDING_NAME_DSHCHAT_MARKET = "问行情 / Price check"      -- the key page shows one line of 170 px
 
 local FIXED = { "我现在该做什么？", "附近有什么任务？", "这里适合刷什么？" }
 local TYPING_CHANNELS = { { "/DSH", "DSH 提问" }, { "/S", "说话" }, { "/P", "小队" }, { "/G", "公会" } }
@@ -185,6 +186,53 @@ local function OpenChannel(command)
 	end)
 end
 
+-- ---- the key that buys (Scanner.lua): taken by a small window, any key with Shift / Ctrl / Alt or a side button ----
+local keyWindow
+local function TakeKey(key)
+	if key == "ESCAPE" then return keyWindow:Hide() end
+	local ok, ignored = pcall(IsKeyPressIgnoredForBinding, key)
+	if not ok or ignored then return end      -- Shift and the like alone
+	local okC, chord = pcall(CreateKeyChordStringUsingMetaKeyState or CreateKeyChordString, key)
+	if not (okC and Usable(chord)) then return end
+	keyWindow:Hide()
+	local okA, action = pcall(GetBindingAction, chord)
+	local okN, usual = pcall(GetBindingName, okA and Usable(action) and action or "")
+	ns.Scanner.SetKey(chord)
+	Core.Say(T("购买快捷键设成 %s：盯盘开着时，按它等于点最上面的 [买]。超过 100 金，或者总价变贵了，要再按一次。"):format(ns.Scanner.KeyText()))
+	if okA and Usable(action) then
+		Core.Say(T("%s 平时是“%s”：盯盘开着时用来买，盯盘停了就恢复。"):format(ns.Scanner.KeyText(), okN and Usable(usual) and usual or action))
+	end
+end
+
+function QuickMenu.AskKey()
+	if InCombatLockdown and InCombatLockdown() then return Core.Say(T("战斗中不能设快捷键，脱战后再来。")) end
+	if not keyWindow then
+		local f = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+		f:Hide()
+		f:SetSize(380, 90)
+		f:SetPoint("CENTER", 0, 120)
+		f:SetFrameStrata("FULLSCREEN_DIALOG")
+		f:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+			tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+		f:SetBackdropColor(0, 0, 0, 0.95)
+		local text = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		text:SetPoint("CENTER")
+		f.text = text
+		f:EnableMouse(true)
+		f:EnableKeyboard(true)
+		f:SetScript("OnKeyDown", function(_, key) TakeKey(key) end)
+		f:SetScript("OnMouseDown", function(_, btn)
+			local n = btn == "MiddleButton" and "3" or btn:match("^Button(%d+)$")
+			if n then TakeKey("BUTTON" .. n) end
+		end)
+		f:RegisterEvent("PLAYER_REGEN_DISABLED")     -- it holds the whole keyboard: gone as soon as a fight starts
+		f:SetScript("OnEvent", f.Hide)
+		keyWindow = f
+	end
+	keyWindow.text:SetText(T("按下要用来购买的键（可以加 Shift、Ctrl、Alt）\n鼠标侧键：在这个窗口上点\n\nEsc 取消"))
+	keyWindow:Show()
+end
+
 -- ---- the menu ----
 local function Generate(_, root)
 	root:CreateTitle("DSH 快捷提问")
@@ -203,7 +251,7 @@ local function Generate(_, root)
 	local list = Core.LastBuy and Core.LastBuy()
 	if list then
 		local title = list.title ~= "" and ("：" .. Truncate(Plain(list.title), LABEL_CHARS)) or ""
-		root:CreateButton("采购清单加进 Auctionator" .. title, function() Core.AddBuy(list, false) end)
+		root:CreateButton(T("采购清单加进 Auctionator") .. title, function() Core.AddBuy(list, false) end)
 	end
 	root:CreateDivider()
 	for _, q in ipairs(FIXED) do
@@ -217,14 +265,14 @@ local function Generate(_, root)
 	if not link and lastItem and GetTime() - lastItem.t <= ITEM_FRESH then link = lastItem.link end
 	if not link then link = TooltipItem(ItemRefTooltip) end
 	if link then
-		root:CreateButton("行情：" .. Plain(link), function() Send(MarketText(link)) end)
+		root:CreateButton(T("行情：") .. Plain(link), function() Send(MarketText(link)) end)
 	else
-		local d = root:CreateButton("行情：鼠标指着的物品")
+		local d = root:CreateButton(T("行情：鼠标指着的物品"))
 		d:SetEnabled(false)
-		d:SetTooltip(function(tt) GameTooltip_SetTitle(tt, "先把鼠标放在物品上（30 秒内），或者绑定快捷键：按键设置 › DSH 频道") end)
+		d:SetTooltip(function(tt) GameTooltip_SetTitle(tt, T("先把鼠标放在物品上（30 秒内），或者绑定快捷键：按键设置 › DSH 频道")) end)
 	end
 
-	local craft = root:CreateButton("制作利润")
+	local craft = root:CreateButton(T("制作利润"))
 	local mine, seen = Professions()
 	for _, p in ipairs(mine) do
 		local name = CRAFT_NAME[p.id]
@@ -234,23 +282,42 @@ local function Generate(_, root)
 	for _, c in ipairs(CRAFT) do
 		if not seen[c[1]] then
 			local name = c[2]
-			craft:CreateButton(name, function() Send(CraftText(name)) end)
+			craft:CreateButton(T(name), function() Send(CraftText(name)) end)
 		end
 	end
 
-	local flip = root:CreateButton("买卖行情：现在该买什么、卖什么", function() Send(FLIP_TEXT) end)
+	local flip = root:CreateButton(T("买卖行情：现在该买什么、卖什么"), function() Send(FLIP_TEXT) end)
 	flip:SetTooltip(function(tt)
-		GameTooltip_SetTitle(tt, "在一份大交易量常见物品清单里，列出现在最值得买和最值得卖的。价格要在拍卖行核实，买卖自己点。")
+		GameTooltip_SetTitle(tt, T("在一份大交易量常见物品清单里，列出现在最值得买和最值得卖的。价格要在拍卖行核实，买卖自己点。"))
 	end)
-	local hours = root:CreateButton("买卖时段：什么时候买卖最划算", function() Send(HOURS_TEXT) end)
+	local hours = root:CreateButton(T("买卖时段：什么时候买卖最划算"), function() Send(HOURS_TEXT) end)
 	hours:SetTooltip(function(tt)
-		GameTooltip_SetTitle(tt, "一周里哪天便宜、哪天贵，一天里几点有没有差别，哪些物品的时段差最明显。第一次问，几点的统计要等两分钟。")
+		GameTooltip_SetTitle(tt, T("一周里哪天便宜、哪天贵，一天里几点有没有差别，哪些物品的时段差最明显。第一次问，几点的统计要等两分钟。"))
 	end)
 	if ns.MarketIndex then
-		local index = root:CreateButton("大盘曲线：涨跌和星期规律", function() ns.MarketIndex.Open() end)
+		local index = root:CreateButton(T("大盘曲线：涨跌和星期规律"), function() ns.MarketIndex.Open() end)
 		index:SetTooltip(function(tt)
-			GameTooltip_SetTitle(tt, "打开曲线窗口：常用物品和消耗品的整体价格、星期几便宜、现在该不该囤。不用 AI，几秒钟就好。")
+			GameTooltip_SetTitle(tt, T("打开曲线窗口：常用物品和消耗品的整体价格、星期几便宜、现在该不该囤。不用 AI，几秒钟就好。"))
 		end)
+	end
+
+	local Scanner = ns.Scanner
+	if Scanner then
+		local watch, key = root:CreateButton(T("盯盘：声音和快捷键")), Scanner.KeyText()
+		local sound = watch:CreateCheckbox(T("有低价货时响一声"), Scanner.SoundOn, function() Scanner.SetSound(not Scanner.SoundOn()) end)
+		sound:SetTooltip(function(tt) GameTooltip_SetTitle(tt, T("整批能赚 1 金以上的低价货出现时响一声。勾上时会先响一次给你听。")) end)
+		local set = watch:CreateButton(key and T("购买快捷键：%s（点这里换）"):format(key) or T("购买快捷键：没有设（点这里设）"), QuickMenu.AskKey)
+		set:SetTooltip(function(tt)
+			GameTooltip_SetTitle(tt, T("盯盘开着时，按这个键等于点最上面那一行的 [买]。超过 100 金或者总价变贵了，要再按一次。盯盘停了，这个键恢复原来的作用。"))
+		end)
+		if key then watch:CreateButton(T("清除购买快捷键"), function() Scanner.SetKey(nil) Core.Say(T("购买快捷键清掉了。")) end) end
+	end
+
+	if Scanner then
+		local lang = root:CreateButton("拍卖行界面语言 / Auction house language")
+		for _, l in ipairs({ { "中文", false }, { "English", true } }) do
+			lang:CreateRadio(l[1], function(en) return Core.English() == en end, Core.SetLanguage, l[2])
+		end
 	end
 
 	root:CreateDivider()
@@ -312,12 +379,12 @@ function DSHChat_AskHoveredMarket()
 		-- ContinueOnItemLoad errors for an id the client does not know (IsItemEmpty) and calls back even if loading failed
 		if ok and item and pcall(item.ContinueOnItemLoad, item, function()
 			local okL, l = pcall(item.GetItemLink, item)
-			if okL and Usable(l) then Send(MarketText(l)) else Core.Say("读不到这件物品的信息，换个物品再试。") end
+			if okL and Usable(l) then Send(MarketText(l)) else Core.Say(T("读不到这件物品的信息，换个物品再试。")) end
 		end) then
 			return
 		end
 	end
-	Core.Say("鼠标没有指着物品：把鼠标放在物品上再按键（默认聊天框要先点开链接）。")
+	Core.Say(T("鼠标没有指着物品：把鼠标放在物品上再按键（默认聊天框要先点开链接）。"))
 end
 
 -- ---- the button ----
@@ -335,11 +402,12 @@ end
 local KIND_TEXT = { ask = "正在回复", ping = "正在测试链路", reset = "正在开新对话", watch = "正在取参考价", index = "正在取大盘" }
 
 local function StatusText()
-	local n, secs, kind, receiving = Core.Waiting()
+	local n, secs, kind, receiving, auction = Core.Waiting()
 	if n == 0 then return nil end
-	local what = receiving and "正在接收回答" or KIND_TEXT[kind] or "正在回复"
-	local more = n > 1 and ("（%d 个问题）"):format(n) or ""
-	return ("%s… %d 秒%s"):format(what, math.floor(secs), more)
+	local T = auction and T or tostring       -- only the auction house windows are waiting: their language
+	local what = receiving and T("正在接收回答") or T(KIND_TEXT[kind] or "正在回复")
+	local more = n > 1 and T("（%d 个问题）"):format(n) or ""
+	return T("%s… %d 秒%s"):format(what, math.floor(secs), more)
 end
 QuickMenu.StatusText = StatusText
 

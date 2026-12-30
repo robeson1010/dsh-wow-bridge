@@ -5,6 +5,7 @@
 -- while the window is closed; while it is open only the mouse over the curve does anything.
 local ADDON, ns = ...
 local Core = ns.Core
+local T = Core.T                              -- the text in the language picked in the DSH menu
 
 local MarketIndex = {}
 ns.MarketIndex = MarketIndex
@@ -56,7 +57,7 @@ local function Parse(text)
 			d.notes[#d.notes + 1] = rest
 		end
 	end
-	if not d.first or #d.groups == 0 then return nil, "看不懂收到的回答：DSH 插件可能还是旧版，重启 dsh web 再试。" end
+	if not d.first or #d.groups == 0 then return nil, T("看不懂收到的回答：DSH 插件可能还是旧版，重启 dsh web 再试。") end
 	return d
 end
 MarketIndex.Parse = Parse
@@ -111,11 +112,11 @@ local function X(i) return data.days > 1 and (i - 1) / (data.days - 1) * PLOT_W 
 local function Legend(i)
 	local f = panel
 	local at = i or data.days
-	f.day:SetText(i and ("%s %s"):format(DateText(data.first + (i - 1) * DAY), WEEKDAYS[WeekdayOf(data.first + (i - 1) * DAY)]) or "最新")
+	f.day:SetText(i and ("%s %s"):format(DateText(data.first + (i - 1) * DAY), T(WEEKDAYS[WeekdayOf(data.first + (i - 1) * DAY)])) or T("最新"))
 	for k, key in ipairs(f.keys) do
 		local g = data.groups[k]
 		key.box:SetShown(g ~= nil)
-		key.text:SetText(g and ("%s（%d 种） %s"):format(Plain(g.name), g.n, g.v[at] and ("%.0f"):format(g.v[at]) or "没有数据") or "")
+		key.text:SetText(g and T("%s（%d 种） %s"):format(Plain(g.name), g.n, g.v[at] and ("%.0f"):format(g.v[at]) or T("没有数据")) or "")
 	end
 end
 
@@ -161,9 +162,8 @@ local function MakePanel()
 	if type(pos) == "table" and not pcall(f.SetPoint, f, pos[1], UIParent, pos[2], pos[3], pos[4]) then pos = nil end
 	if type(pos) ~= "table" then f:SetPoint("CENTER", 0, 60) end
 
-	local title = Text(f, "GameFontNormal")
-	title:SetPoint("TOPLEFT", 12, -10)
-	title:SetText("|cff66ccffDSH 大盘|r")
+	f.title = Text(f, "GameFontNormal")
+	f.title:SetPoint("TOPLEFT", 12, -10)
 	f.status = Text(f, "GameFontHighlightSmall")
 	f.status:SetPoint("TOPLEFT", 90, -12)
 	f.status:SetWidth(WIDTH - 130)
@@ -208,7 +208,7 @@ local function MakePanel()
 		for c = 0, 7 do
 			local cell = Text(f.chart, r == 0 and "GameFontNormalSmall" or "GameFontHighlightSmall", c == 0 and "LEFT" or "RIGHT")
 			cell:SetPoint("TOPLEFT", c == 0 and 12 or 88 + (c - 1) * 53, -(246 + r * 16))
-			cell:SetWidth(c == 0 and 80 or 50)
+			cell:SetWidth(c == 0 and 90 or 50)
 			row[c] = cell
 		end
 		f.week[r] = row
@@ -287,8 +287,8 @@ end
 -- the table under the curves; today's weekday is white
 local function DrawWeek(rows)
 	local today = WeekdayOf(time())
-	rows[0][0]:SetText("星期几")
-	for c = 1, 7 do rows[0][c]:SetText(c == today and ("|cffffffff%s|r"):format(WEEKDAYS[c]) or WEEKDAYS[c]) end
+	rows[0][0]:SetText(T("星期几"))
+	for c = 1, 7 do rows[0][c]:SetText(c == today and ("|cffffffff%s|r"):format(T(WEEKDAYS[c])) or T(WEEKDAYS[c])) end
 	for r = 1, #COLORS do
 		local w = data.weeks[r]
 		rows[r][0]:SetText(w and Plain(w.name) or "")
@@ -304,25 +304,26 @@ end
 local function Refresh()
 	local f = panel
 	if not (f and f:IsShown()) then return end
+	f.title:SetText(T("|cff66ccffDSH 大盘|r"))
 	f.chart:SetShown(data ~= nil)
 	f.notes:ClearAllPoints()
 	if not data then
 		f.status:SetText("")
 		f.notes:SetPoint("TOPLEFT", 12, -40)
-		f.notes:SetText(problem and Plain(problem) or "正在取大盘数据，通常几秒钟…")
+		f.notes:SetText(problem and Plain(problem) or T("正在取大盘数据，通常几秒钟…"))
 		f:SetHeight(100)
 		return
 	end
 	local hours = math.max(0, math.floor((time() - data.asOf) / 3600 + 0.5))
-	f.status:SetText(("%s · 第一天 = 100 · %s的快照%s"):format(Plain(data.house or ""), hours < 1 and "刚刚" or hours .. " 小时前",
-		waiting and "，正在更新…" or problem and "，没能更新" or ""))
+	f.status:SetText(T("%s · 第一天 = 100 · %s的快照%s"):format(Plain(Core.House(data.house or "")), hours < 1 and T("刚刚") or hours .. T(" 小时前"),
+		waiting and T("，正在更新…") or problem and T("，没能更新") or ""))
 	f.plot.at = nil                            -- the mouse may be on it: OnMove marks the day again
 	Legend()
 	DrawCurves(f.plot)
 	DrawWeek(f.week)
 	local notes = {}
 	if #data.weeks > 0 then
-		notes[1] = "|cff999999上表（UTC 日期）：比前后一周的平均价，|r|cff66ff66绿|r|cff999999最便宜（曲线上的绿条），|r|cffff8060红|r|cff999999最贵，灰色没有稳定规律。|r"
+		notes[1] = T("|cff999999上表（UTC 日期）：比前后一周的平均价，|r|cff66ff66绿|r|cff999999最便宜（曲线上的绿条），|r|cffff8060红|r|cff999999最贵，灰色没有稳定规律。|r")
 	end
 	for _, t in ipairs(data.notes) do notes[#notes + 1] = Plain(t) end
 	f.notes:SetPoint("TOPLEFT", 12, -(#data.weeks > 0 and 302 or 246))
@@ -331,11 +332,24 @@ local function Refresh()
 	f:SetHeight((#data.weeks > 0 and 302 or 246) + (type(h) == "number" and h > 0 and h or 110) + 34)
 end
 
+-- the names and sentences come from the plugin in the language asked for: `waiting` is that language
+local function Ask()
+	if waiting then return end
+	problem = nil
+	waiting = Core:AskIndex() and (Core.English() and "en" or "zh") or nil
+	if not waiting then problem = T("问题没发出去：看聊天框里的说明。") end
+end
+
 -- the plugin's answer; nil: none came (Core gives a question up after 150 s)
 function MarketIndex.OnText(text)
+	local asked = waiting
 	waiting = nil
+	if text and asked and asked ~= (Core.English() and "en" or "zh") then       -- the language was changed meanwhile
+		if panel and panel:IsShown() then Ask() end
+		return Refresh()
+	end
 	local d, why
-	if text then d, why = Parse(text) else why = "等了 150 秒没有回答：dsh web 在运行吗？" end
+	if text then d, why = Parse(text) else why = T("等了 150 秒没有回答：dsh web 在运行吗？") end
 	if d then data, dataAt, dataDay, problem = d, GetTime(), math.floor(time() / DAY), nil else problem = why end
 	Refresh()
 end
@@ -346,10 +360,14 @@ function MarketIndex.Open(toggle)
 	if toggle and f:IsShown() then return f:Hide() end
 	f:Show()
 	if not waiting and not (data and GetTime() - dataAt < FRESH and dataDay == math.floor(time() / DAY)) then
-		problem = nil
-		waiting = Core:AskIndex() and true or nil
-		if not waiting then problem = "问题没发出去：看聊天框里的说明。" end
+		Ask()
 	end
+	Refresh()
+end
+
+function MarketIndex.OnLanguage()
+	data, problem = nil, nil
+	if panel and panel:IsShown() then Ask() end
 	Refresh()
 end
 

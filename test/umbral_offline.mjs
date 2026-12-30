@@ -157,6 +157,8 @@ assert.ok(logs[0].includes('改用 Forever AH'));
 assert.ok((await watchReply(server, [], { umbral: umbralOf(book(NOW / 1000 - 9 * 3600)), foreverAh: faOf(faBook), now: NOW })).startsWith('W1;F;'), 'an old snapshot is no reference');
 assert.match(await watchReply(server, [], { umbral: umbralOf({}), foreverAh: faOf({}), now: NOW }), /^E1;两个参考价来源现在都读不到/);
 assert.match(await watchReply({ region: 'cn', ruleset: 'pvp', faction: 'Horde' }, [], { umbral: umbralOf(book()), foreverAh: faOf(faBook), now: NOW }), /^E2;盯盘只支持欧服和美服/);
+assert.match(await watchReply({ region: 'cn', ruleset: 'pvp', faction: 'Horde' }, [], { umbral: umbralOf(book()), foreverAh: faOf(faBook), now: NOW, lang: 'en' }), /^E2;The watch works for EU and US servers only/);
+assert.match(await watchReply(server, [], { umbral: umbralOf({}), foreverAh: faOf({}), now: NOW, lang: 'en' }), /^E1;Neither source of reference prices can be read now, try again in a few minutes\.[\x20-\x7e]*$/);
 { // a site that hangs holds the player's next question up for twelve seconds, not for its own time-outs
   const real = globalThis.setTimeout, asked = [];
   globalThis.setTimeout = (f, ms, ...a) => { asked.push(ms); return real(f, Math.min(ms, 20), ...a); };

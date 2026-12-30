@@ -21,7 +21,7 @@
 
 | 位置 | 内容 |
 | --- | --- |
-| `dsh-web/addon/DSHChat/` | 游戏插件（dsh web 启动时由 `dsh-web/lib/setup.mjs` 自动装进游戏）。`Core.lua` 频道、提问、物品链接、回答渲染、地图位置（`{{loc:…}}`/`{{npc:…}}` → 游戏自带地图标记的 worldmap 链接）、采购清单（回答里的 `{{buy:…}}` 先列在聊天框，玩家点 [加进 Auctionator]、`/dshc buy`、菜单或在问题里要求后才进 Auctionator 购物清单「DSH 采购」）、`/dshc`（子命令表 `Core.commands`）；`Voice.lua` 上行；`Font.lua`/`Mailbox.lua` 回信；`QuickMenu.lua` 快捷提问按钮和菜单（Blizzard_Menu）；`AuctionPanel.lua` 拍卖行窗口上方右侧的 [DSH 买卖] 按钮（加收藏、读现价、带着现价提问）；`Watchlist.lua` 常用物品清单的副本（生成的，不要手改）；`Bindings.xml` 两个快捷键（客户端自动加载，不写进 TOC） |
+| `dsh-web/addon/DSHChat/` | 游戏插件（dsh web 启动时由 `dsh-web/lib/setup.mjs` 自动装进游戏）。`Core.lua` 频道、提问、物品链接、回答渲染、地图位置（`{{loc:…}}`/`{{npc:…}}` → 游戏自带地图标记的 worldmap 链接）、采购清单（回答里的 `{{buy:…}}` 先列在聊天框，玩家点 [加进 Auctionator]、`/dshc buy`、菜单或在问题里要求后才进 Auctionator 购物清单「DSH 采购」）、`/dshc`（子命令表 `Core.commands`）；`Voice.lua` 上行；`Font.lua`/`Mailbox.lua` 回信；`QuickMenu.lua` 快捷提问按钮和菜单（Blizzard_Menu）；`AuctionPanel.lua` 拍卖行窗口上方右侧的 [DSH 买卖] 按钮（加收藏、读现价、带着现价提问）；`Watchlist.lua` 常用物品清单的副本（生成的，不要手改）；`English.lua` 拍卖行界面的英文；`Bindings.xml` 两个快捷键（客户端自动加载，不写进 TOC） |
 | `dsh-web/voice/` | 静音语音引擎 C# 源码和安装脚本（设置页的“安装静音语音”跑它：弹 UAC，再完整重启游戏） |
 | `dsh-web/` | dsh web 组合包 `@local/dsh-wow-bridge`：`index.js` 桥接服务和设置页接口（`/api/wow-dsh-bridge/*`，DSH 的 connection 精确路由，只有本机主人能访问），`client.js` 设置页（手写的 lazy-CJS 工厂格式，React 用 `require('react').createElement`，挂在插件页的 `plugins.bundle.config`），`cordis.patch.yml` 插件配置 + 预设 `wowf`（人设在 `prefix`），`wowf-tool-policy.js` 工具白名单，`wowf-market-tools.js` + `wowauctions.js` 行情/制作利润工具，`vendors.js` 查商人卖不卖 |
 | `dsh-web/lib/` | 共用代码（管道、游戏进程跟踪、字体回信、提问格式 `answer.mjs` 的 `prompt()`、`setup.mjs` 找游戏目录 + 装游戏插件）。组合包必须自成一体：不准从 `dsh-web/` 外面 import 或读文件 |
@@ -76,7 +76,7 @@
 7. 回答是不可信文字：插件把 `|` 转义成 `||`，只有 `{{item:ID|名字}}` 会变成链接，而且只用玩家自己发的链接或名字对得上的客户端链接。
    `{{buy:…}}` 只会变成 Auctionator 购物清单（物品名取自客户端，最多 12 种、每种最多 1000 个），而且**用户要求不自动加**：
    只有玩家确认（点链接、`/dshc buy`、菜单）或在问题里要求（`Core.AskedToAdd`）才加。**不准加任何自动购买、自动按键的功能**：
-   购买必须是玩家自己在拍卖行点（暴雪也要求硬件事件），用户已经明确不要外挂式的自动操作。
+   购买必须是玩家自己在拍卖行点，或者按他自己设的购买快捷键（暴雪也要求硬件事件），用户已经明确不要外挂式的自动操作。
    **除“打字提问”明确点选频道后的诊断性切换，插件不准打开、填写或改暴雪的聊天框**（`ChatFrameUtil.OpenChat`、编辑框的 `SetChatType`/`SetTellTarget`/`SetChannelTarget`/`SetText`、
    `ChatFrameUtil.InsertLink` 之类）：聊天类型和对象是编辑框属性，插件写过就被污染，玩家下一句真话读到它，受限的
    `C_ChatInfo.SendChatMessage` 被拦（“DSHChat has been blocked from an action only available to the Blizzard UI”），
@@ -177,7 +177,7 @@
 - 只在玩家点按钮（或 `/dshc fav on|off`）时动：把 `Watchlist.lua` 里缺的物品 `C_AuctionHouse.SetFavoriteItem` 加进收藏（每 0.1 秒 10 个，收藏满了就停），
   记在 `DSHChatDB.ah.added`，`/dshc fav off` 只撤掉这些；加之前先撤掉 DSH 以前加的、清单已经去掉的物品（0.5.12：0.5.11 从 80 种减到 40 种后旧收藏留着，用户指出）；然后走暴雪自己的 `AuctionHouseFrame:QueryAll(AllFavorites)`（“购买”页随之显示这些收藏），
   从 `C_AuctionHouse.GetBrowseResults()` 取清单物品的最低一口价和数量（最多等 8 秒，不全就 `RequestMoreBrowseResults`），用 `Core:AskLive` 随问题发上来（请求里的 `live`）。
-  玩家在拍卖行忙（购买确认、弹窗、输入框有焦点：`Core.AuctionHouseBusy`）时不动。C_AuctionHouse 不是受保护函数，但购买只准由玩家点击触发（盯盘的 [买]，见下），其余在暴雪或 Auctionator 自己的按钮里。
+  玩家在拍卖行忙（购买确认、弹窗、输入框有焦点：`Core.AuctionHouseBusy`）时不动。C_AuctionHouse 不是受保护函数，但购买只准由玩家点击或按他自己设的键触发（盯盘的 [买]，见下），其余在暴雪或 Auctionator 自己的按钮里。
 - 插件端 `lib/liveprices.mjs`：`index.js` 校验 `live`（最多 200 项，数字范围），连同设置页的服务器和阵营存到 `<dataDir>/ah-live.json`（只留最新一份），提示词里只说“读到了 N 种现价”，不放价格。
   `wow_flip_market` 读它（15 分钟内、同一服务器和阵营才算），用游戏现价替换快照的最低价和数量，参考价（市场价、历史价、日销量）仍来自网上；这时不读快照的挂单阶梯（比现价旧）。
 - `Watchlist.lua` 和 `watchlist.js` 由 `tools/update-watchlist.mjs` 一起生成（只重写 Lua：`--lua`）；`test/market_offline.mjs` 核对两份一致。新文件要完整重启游戏才加载。
@@ -186,11 +186,17 @@
 ## 盯盘按钮（`Scanner.lua` + `dsh-web/umbral.js`）
 
 - 用户要求（2026-12-29）：拍卖行加一个按钮，持续扫描常用物品，给出现在能收的。只由玩家点按钮开始，关掉拍卖行就停；扫描只读价，不上架、不加收藏。
-- **购买（用户同日要求“点一下购买”）只准在玩家点 [买 N 个] 时发生**，不准自动买，不准绑键。`StartCommoditiesPurchase`（文档标了 HasRestrictions，要点击）只问总价；
-  `ConfirmCommoditiesPurchase` 才付钱（文档没标），所以报价不高于按钮上的总价、且不超过 100 金（`ONE_CLICK`，用户 2026-12-29 定的）时下一帧自动确认；更贵但没超过“最高收价 × 件数”，要第二次点击；超过就取消。
+- **购买（用户同日要求“点一下购买”）只准在玩家点 [买 N 个] 时发生**，不准自动买。`StartCommoditiesPurchase`（文档标了 HasRestrictions，要点击）只问总价；
+  `ConfirmCommoditiesPurchase` 才付钱（文档没标），所以报价不高于按钮上的总价（低一成以上也不算，要第二次点击）、且不超过 100 金（`ONE_CLICK`，用户 2026-12-29 定的）时下一帧自动确认；更贵但没超过“最高收价 × 件数”，要第二次点击；超过就取消。
   客户端要是不许自动确认（ADDON_ACTION_FORBIDDEN / BLOCKED），记下 `DSHChatDB.ah.twoClicks`，以后都点两下。付款后没回音不重试，叫玩家看邮箱。
   买过的件数记在 `taken`，从“一次最多收半天销量”里扣。一行刚换物品 0.7 秒内按钮不认（列表会重新排序，防止点错）。装备、包这类逐件拍卖的不给按钮，点行进暴雪的购买页。
   没买到就马上重读那件物品的挂单，并在 `DSHChatDB.ah.log` 记一条（最近 20 笔，包括报价变贵而没买的，写着点的时候价格读了多久；`/reload` 或退出角色后才写进存档）。ForeverAuctionSniper 扫描时（`ForeverAuctionSniper.Scanner.running`）盯盘让开并写明；没有使用它的代码。
+- **声音和购买快捷键（用户 2026-12-29：“加一个声音提醒 放在菜单里 可关闭。菜单里可以设置快捷键 默认没有 不需要画面提醒”）**：都在 DSH 菜单里设，不准加画面上的大字提醒，快捷键不准有默认值。
+  键存在 `DSHChatDB.ah.buyKey`，用 `SetOverrideBindingClick` 绑到 `DSHChatBuyKey`，只在盯盘开着时绑，停了、进战斗就 `ClearOverrideBindings`：不改玩家自己的按键设置。
+  按一下 = 点面板上第一个看得见的 [买 N 个]（`PressKey` → `Buy`，规则一条不少：0.7 秒、100 金、最高收价）；那一行不在眼前就只翻过去，不买。一次按键最多一笔，不准改成按住连买、不准改成绑滚轮。
+- **拍卖行界面中英双语（用户 2026-12-30）**：`Scanner.lua`、`AuctionPanel.lua`、`MarketIndex.lua` 和菜单里拍卖行的几项，每条文字写成 `T("中文")`，英文在 `English.lua`（格式符同样的顺序）；`DSHChatDB.lang = "en"` 是英文，默认中文。
+  DSH 聊天、发给 DSH 的问题、AI 回答一直是中文（用户同日：“DSH 聊天是中文，不用变”）。大盘窗口的句子和盯盘的错误由插件端给：请求带 `lang: "en"`（`marketindex.js` 的 `PHRASES`）；拍卖行名字由游戏插件自己换（`Core.House`）。
+  `test/language_offline.py` 核对没有漏掉的；面板的列很窄，新文字要短。
 - **整批利润超过 1 金（`MIN_PROFIT`，用户 2026-12-29 定的）才给 [买]、才提醒、才算进“收（N 笔）”**：`OnTiers` 在 `Judge` 之后把不够的改成 `small`，`Judge` 本身不变（要和 `lotFromLadder` 一致）。点了以后总价涨到赚不够 1 金的，也不买。
 - **有 [买] 的行一直重读**（`Oldest`：每 5 秒，一分钟后每 15 秒，两次之间隔 2 秒），玩家搜索后的 45 秒里也读（只隔 3 秒，不碰购买页）。
   起因（2026-12-29）：用户点 7 个 Dreamfoil 没买成，当时盯盘因为 [DSH 买卖] 的搜索停着，按钮上的价格是停之前读的，货早没了。批量查价和单件查价的连续失败分开计数，不然重读成功会让“批量一直失败”停不下来。
@@ -224,6 +230,7 @@
 ## 测试
 
 - `py -3.12 -X utf8 test/scanner_offline.py`：盯盘（拍卖行是模拟的，收价线走真实的独立桥接）；`node test/umbral_offline.mjs`：收价线、退回 Forever AH、缓存。
+- `py -3.12 -X utf8 test/language_offline.py`：拍卖行界面每条中文都有英文、格式符一致。
 - `node test/marketindex_offline.mjs`：大盘指数、星期规律（含随机曲线）、文字、窗口用的数据；`py -3.12 -X utf8 test/index_offline.py`：游戏里的大盘窗口（记录每条线、每段文字的位置，不出界）。
 - `py -3.12 -X utf8 test/e2e_offline.py`：第 13 项测拍卖行按钮（C_AuctionHouse 和拍卖行窗口是模拟的）。需要 `../compact-minimap/tools/vendor` 里的 lupa（Lua 5.1）。第 9 项测快捷菜单（菜单是模拟的：
   真实的 Blizzard_Menu 行为要对照 Gethe/wow-ui-source 的 `forever` 分支，并在游戏里点一遍）。第 10 项测采购清单

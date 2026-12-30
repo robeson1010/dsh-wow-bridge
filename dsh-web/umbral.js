@@ -203,6 +203,9 @@ export function watchText(source, asOf, lines, house = '') {
 }
 const moreOf = (e) => [e.sold, e.avg14, Math.max(e.avg14, e.long ?? 0), e.chg7, e.rate === undefined ? undefined : e.rate * 100, e.min30, e.max30];
 const fail = (why) => `E1;${why}`;
+// the errors in the language of the addon's windows (`lang`: "en", else Chinese)
+const say = (lang, zh, en) => fail(lang === 'en' ? en : zh);
+const ascii = (s) => (/^[\x20-\x7e]+$/.test(s) ? ` (${s})` : '');
 const houseName = (server) => `${server.label ?? ''} ${server.faction === 'Alliance' ? '联盟' : '部落'}`.trim();
 
 // what the watch reads: the common items but the cheapest, the consumables and the player's own (untrusted: from the game)
@@ -212,9 +215,9 @@ export function watchIds(extra) {
 }
 
 // The answer to a "watch" request. server: serverInfo() (lib/settings.mjs); umbral: makeUmbral(); foreverAh: makeApi().
-export async function watchReply(server, extra, { umbral, foreverAh, log = () => {}, now = Date.now() }) {
+export async function watchReply(server, extra, { umbral, foreverAh, log = () => {}, now = Date.now(), lang }) {
   const { region, ruleset } = server, faction = server.faction === 'Alliance' ? 'alliance' : 'horde';
-  if (region === 'cn' || !HOUSE_IDS[ruleset]) return 'E2;盯盘只支持欧服和美服：国服没有能用的参考价来源。';
+  if (region === 'cn' || !HOUSE_IDS[ruleset]) return lang === 'en' ? 'E2;The watch works for EU and US servers only: there is no source of reference prices for China.' : 'E2;盯盘只支持欧服和美服：国服没有能用的参考价来源。';
   const ids = watchIds(extra);
   try {
     const house = await within(umbral.house({ region, ruleset, faction }, now), WAIT_MS);
@@ -234,14 +237,18 @@ export async function watchReply(server, extra, { umbral, foreverAh, log = () =>
     }
     if (!lines.length) throw new Error('没有够数据的物品');
     return watchText('F', Date.parse(asOf) / 1000 || now / 1000, lines, houseName(server));
-  } catch (e) { return fail(`两个参考价来源现在都读不到，过几分钟再试。（${slow.aborted ? 'Forever AH 太慢' : String(e?.message ?? e).slice(0, 80)}）`); }
+  } catch (e) {
+    const why = String(e?.message ?? e).slice(0, 80);
+    return say(lang, `两个参考价来源现在都读不到，过几分钟再试。（${slow.aborted ? 'Forever AH 太慢' : why}）`,
+      `Neither source of reference prices can be read now, try again in a few minutes.${slow.aborted ? ' (Forever AH is too slow)' : ascii(why)}`);
+  }
 }
 
 // The answer to an "index" request: the curves and the weekdays for the addon's window (./marketindex.js). Never throws.
-export async function indexReply(server, { umbral, log = () => {}, now = Date.now() }) {
+export async function indexReply(server, { umbral, log = () => {}, now = Date.now(), lang }) {
   const { region, ruleset } = server, faction = server.faction === 'Alliance' ? 'alliance' : 'horde';
   const name = houseName(server);
-  if (region === 'cn' || !HOUSE_IDS[ruleset]) return fail('大盘曲线只支持欧服和美服：国服没有每日价格的来源。');
+  if (region === 'cn' || !HOUSE_IDS[ruleset]) return say(lang, '大盘曲线只支持欧服和美服：国服没有每日价格的来源。', 'The market curves work for EU and US servers only: there is no source of daily prices for China.');
   const where = { region, ruleset, faction };
   let index = null, down = false;
   try { index = (await within(umbral.house(where, now), WAIT_MS)).index; } catch (e) {
@@ -249,8 +256,9 @@ export async function indexReply(server, { umbral, log = () => {}, now = Date.no
     try { log(`大盘曲线：Umbral Market 读不到（${e?.message}）`); } catch { /* ignore */ }
   }
   index ??= umbral.lastIndex?.(where, now) ?? null;
-  if (index) return indexPacket(index, name, now);
-  return fail(down ? 'Umbral Market 现在读不到，过几分钟再打开。' : 'Umbral Market 的每日价格还不够两周，画不出曲线。');
+  if (index) return indexPacket(index, name, now, lang);
+  return down ? say(lang, 'Umbral Market 现在读不到，过几分钟再打开。', 'Umbral Market cannot be read now, open this again in a few minutes.')
+    : say(lang, 'Umbral Market 的每日价格还不够两周，画不出曲线。', 'Umbral Market has less than two weeks of daily prices: not enough for a curve.');
 }
 
 // ---- fetch ----

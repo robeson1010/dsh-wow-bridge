@@ -37,6 +37,28 @@ local function Say(msg)
 end
 Core.Say = Say
 
+-- The auction house parts (Scanner, AuctionPanel, MarketIndex and their entries in the DSH menu) are in Chinese or in
+-- English, picked in that menu or on the watch panel: Core.T(text) is the text in that language, English.lua holds the
+-- pairs. So are the messages about the Auctionator shopping list. The chat with DSH stays Chinese.
+function Core.English() return ns.English and DSHChatDB and DSHChatDB.lang == "en" or false end
+local function T(text) return Core.English() and ns.English[text] or text end
+Core.T = T
+-- "欧服 PvP 部落": how the plugin names an auction house
+function Core.House(s)
+	return Core.English() and (s:gsub("欧服", "EU"):gsub("美服", "US"):gsub("部落", "Horde"):gsub("联盟", "Alliance")) or s
+end
+function Core.SetLanguage(english)
+	if english and not ns.English then return Say("英文界面是新加的文件：完整退出游戏再进才能用（/reload 不够）。 English is a new file: quit the game completely and start it again, /reload is not enough.") end
+	DSHChatDB.lang = english and "en" or nil
+	for _, part in ipairs({ "AuctionPanel", "Scanner", "MarketIndex" }) do
+		if ns[part] then
+			local ok, err = pcall(ns[part].OnLanguage)
+			if not ok then Say(tostring(err):gsub("|", "||")) end
+		end
+	end
+	Say(T("拍卖行界面是中文了。DSH 聊天不变。"))
+end
+
 -- AI text is untrusted: "|" starts UI escape codes, so it is doubled
 local function Plain(s) return (tostring(s or ""):gsub("|", "||")) end
 Core.Plain = Plain
@@ -491,8 +513,9 @@ end
 
 -- extra: more fields for the request (live: the AH prices AuctionPanel.lua read)
 local function Send(kind, text, links, asked, extra)
+	local T = (kind == "watch" or kind == "index") and T or tostring     -- the auction house windows speak their language
 	if Mailbox.Full() then
-		Say("回信槽位用完了：请完整退出游戏再进（/reload 不够）。")
+		Say(T("回信槽位用完了：请完整退出游戏再进（/reload 不够）。"))
 		return
 	end
 	local id = NewId()
@@ -504,9 +527,9 @@ local function Send(kind, text, links, asked, extra)
 	local ok, why = Voice:Send(req, id)
 	if not ok then
 		if why == "no-voice" then
-			Say("找不到 DSHBridge 语音：先运行 install-voice.ps1，再完整重启游戏。/dshc voices 可查看游戏看到的语音。")
+			Say(T("找不到 DSHBridge 语音：先运行 install-voice.ps1，再完整重启游戏。/dshc voices 可查看游戏看到的语音。"))
 		else
-			Say("发送失败（文字转语音调用出错）。")
+			Say(T("发送失败（文字转语音调用出错）。"))
 		end
 		return
 	end
@@ -516,15 +539,17 @@ local function Send(kind, text, links, asked, extra)
 end
 
 -- what is still waiting for an answer, for the status next to the DSH button:
--- count, seconds since the oldest was sent, the oldest one's kind ("ask" | "ping" | "reset"), whether parts are arriving
+-- count, seconds since the oldest was sent, the oldest one's kind ("ask" | "ping" | "reset" ...), whether parts are
+-- arriving, whether all of them are for the auction house windows
 function Core.Waiting()
-	local n, oldest, kind, receiving = 0, nil, nil, false
+	local n, oldest, kind, receiving, auction = 0, nil, nil, false, true
 	for _, e in pairs(pending) do
 		n = n + 1
 		if e.t and (not oldest or e.t < oldest) then oldest, kind = e.t, e.kind end
 		if e.got and e.got > 0 then receiving = true end
+		if e.kind ~= "watch" and e.kind ~= "index" then auction = false end
 	end
-	return n, oldest and (GetTime() - oldest) or 0, kind, receiving
+	return n, oldest and (GetTime() - oldest) or 0, kind, receiving, auction
 end
 
 function Core:Ask(text)
@@ -545,12 +570,12 @@ end
 -- the reference prices for the AH watch (Scanner.lua): answered by the plugin itself, no AI. ids: the player's own
 -- items on top of the watchlist. The answer goes to Scanner.OnLines, nothing is printed.
 function Core:AskLines(ids)
-	return Send("watch", "watch", nil, nil, { ids = ids })
+	return Send("watch", "watch", nil, nil, { ids = ids, lang = Core.English() and "en" or nil })
 end
 
 -- the market index and its weekdays (MarketIndex.lua): answered by the plugin itself, no AI; goes to MarketIndex.OnText
 function Core:AskIndex()
-	return Send("index", "index")
+	return Send("index", "index", nil, nil, { lang = Core.English() and "en" or nil })
 end
 
 -- ---------- translation ----------
@@ -701,7 +726,7 @@ local function CheckOpened()
 	if type(lc) ~= "table" or type(lc.GetExpandedList) ~= "function" then return end
 	local ok, name = pcall(function() local l = lc:GetExpandedList() return l and l:GetName() end)
 	if ok and name ~= BUY_LIST and AuctionHouseShown() then
-		Say("「" .. BUY_LIST .. "」已经建好，但 Auctionator 购物页打开的是别的清单：在购物页点「" .. BUY_LIST .. "」，或者 /dshc buy。")
+		Say(T("「%s」已经建好，但 Auctionator 购物页打开的是别的清单：在购物页点「%s」，或者 /dshc buy。"):format(BUY_LIST, BUY_LIST))
 	end
 end
 
@@ -761,14 +786,14 @@ local function Describe(spec)
 			unknown[#unknown + 1] = "item:" .. it.id
 		end
 	end
-	local title = spec.title ~= "" and ("「" .. Plain(spec.title) .. "」") or ""
-	local tail = #unknown > 0 and ("（%d 个物品 ID 游戏里查不到：%s）"):format(#unknown, table.concat(unknown, "、")) or ""
-	return title, table.concat(shown, "、"), tail, #shown
+	local title = spec.title ~= "" and T("「%s」"):format(Plain(spec.title)) or ""
+	local tail = #unknown > 0 and T("（%d 个物品 ID 游戏里查不到：%s）"):format(#unknown, table.concat(unknown, T("、"))) or ""
+	return title, table.concat(shown, T("、")), tail, #shown
 end
 
 -- the clickable confirmation (an "addon" link: Blizzard's handler passes it to EventRegistry "SetItemRef")
 local function AddLink(spec)
-	return ("|cff66ccff|Haddon:DSHChat:buy:%d|h[加进 Auctionator]|h|r"):format(spec.serial)
+	return T("|cff66ccff|Haddon:DSHChat:buy:%d|h[加进 Auctionator]|h|r"):format(spec.serial)
 end
 
 -- Adds the list to Auctionator: only when the player clicks the link, types /dshc buy, picks it in the quick menu, or
@@ -777,12 +802,12 @@ local function AddBuy(spec, asked)
 	Resolve(spec, function()
 		local title, list, tail, known = Describe(spec)
 		if known == 0 then
-			Say("采购清单" .. title .. "里的物品 ID 游戏里都查不到，没有加进 Auctionator。")
+			Say(T("采购清单%s里的物品 ID 游戏里都查不到，没有加进 Auctionator。"):format(title))
 			return
 		end
 		local api = AuctionatorAPI()
 		if not api then
-			Say("采购清单" .. title .. "：" .. list .. tail .. " |cff999999（没启用 Auctionator，加不进去）|r")
+			Say(T("采购清单%s：%s%s"):format(title, list, tail) .. T(" |cff999999（没启用 Auctionator，加不进去）|r"))
 			return
 		end
 		local terms = {}
@@ -793,18 +818,18 @@ local function AddBuy(spec, asked)
 			end
 		end
 		if #terms == 0 then
-			Say("采购清单" .. title .. "：Auctionator 认不出这些物品名，没加进去。")
+			Say(T("采购清单%s：Auctionator 认不出这些物品名，没加进去。"):format(title))
 			return
 		end
 		local ok, err, how = CreateList(api, terms, asked)
 		if not ok then
-			Say("Auctionator 没能建购物清单：" .. Plain(err))
+			Say(T("Auctionator 没能建购物清单：") .. Plain(err))
 		elseif how == "busy" then
-			Say(("采购清单%s已备好：%s%s。你正在拍卖行操作，没有打断你：点 %s 或打 /dshc buy 打开，或者关掉拍卖行再打开。"):format(
+			Say(T("采购清单%s已备好：%s%s。你正在拍卖行操作，没有打断你：点 %s 或打 /dshc buy 打开，或者关掉拍卖行再打开。"):format(
 				title, list, tail, AddLink(spec)))
 		else
-			Say(("已加进 Auctionator 购物清单「%s」%s：%s%s。%s"):format(BUY_LIST, title, list, tail,
-				how == "open" and "已在购物页打开并搜索，买不买你自己点。" or "下次打开拍卖行会自动打开并搜索，买不买你自己点。"))
+			Say(T("已加进 Auctionator 购物清单「%s」%s：%s%s。%s"):format(BUY_LIST, title, list, tail,
+				how == "open" and T("已在购物页打开并搜索，买不买你自己点。") or T("下次打开拍卖行会自动打开并搜索，买不买你自己点。")))
 		end
 	end)
 end
@@ -815,13 +840,13 @@ local function OfferBuy(spec)
 	Resolve(spec, function()
 		local title, list, tail, known = Describe(spec)
 		if known == 0 then
-			Say("采购清单" .. title .. "里的物品 ID 游戏里都查不到。")
+			Say(T("采购清单%s里的物品 ID 游戏里都查不到。"):format(title))
 			return
 		end
 		local action = AuctionatorAPI()
-			and ("  %s |cff999999（点它才加；也可以 /dshc buy）|r"):format(AddLink(spec))
-			or " |cff999999（没启用 Auctionator，只列出来）|r"
-		Say("采购清单" .. title .. "：" .. list .. tail .. action)
+			and T("  %s |cff999999（点它才加；也可以 /dshc buy）|r"):format(AddLink(spec))
+			or T(" |cff999999（没启用 Auctionator，只列出来）|r")
+		Say(T("采购清单%s：%s%s"):format(title, list, tail) .. action)
 	end)
 end
 
@@ -844,7 +869,7 @@ Core.AskedToAdd = AskedToAdd
 local function HandleBuy(body, q)
 	local spec = ParseBuy(body)
 	if #spec.items == 0 then
-		Say("这条回答带了采购清单，但格式不对，看不出要买什么。")
+		Say(T("这条回答带了采购清单，但格式不对，看不出要买什么。"))
 		return
 	end
 	buySerial = buySerial + 1
@@ -867,7 +892,7 @@ EventRegistry:RegisterCallback("SetItemRef", function(_, link)
 	local n = type(link) == "string" and link:match("^addon:DSHChat:buy:(%d+)")
 	if not n then return end
 	local spec = buyLists[tonumber(n)]
-	if spec then AddBuy(spec, false) else Say("这份采购清单太旧了，找不到了：请再问一次 DSH。") end
+	if spec then AddBuy(spec, false) else Say(T("这份采购清单太旧了，找不到了：请再问一次 DSH。")) end
 end, buyLists)
 
 -- replaced by MarketIndex.lua and Scanner.lua, which an update brings only after the game was closed
@@ -879,7 +904,7 @@ Core.commands.buy = function()
 	if lastBuy then
 		AddBuy(lastBuy, false)
 	else
-		Say("还没有采购清单：问 DSH 做什么赚钱、或者让它列要买的材料，回答里就会带上。")
+		Say(T("还没有采购清单：问 DSH 做什么赚钱、或者让它列要买的材料，回答里就会带上。"))
 	end
 end
 
@@ -911,7 +936,7 @@ local function OnPacket(pkt)
 			pending[pkt.id], late[pkt.id] = nil, nil
 			if ns.MarketIndex then
 				local ok, err = pcall(ns.MarketIndex.OnText, table.concat(all))
-				if not ok then Say("大盘曲线显示出错：" .. Plain(err)) end
+				if not ok then Say(T("大盘曲线显示出错：") .. Plain(err)) end
 			end
 			if not next(pending) then Mailbox.SetActive(false) end
 			return
@@ -999,11 +1024,11 @@ SlashCmdList.DSHC = function(msg)
 		Say("/dshc test 测试链路 · /dshc reset 开新对话（也可以在频道里打“新对话”） · /dshc status 状态 · /dshc voices 列出语音")
 		Say("翻译：输入 /dsht 进入 [DSH 翻译]，打中文翻成英文、打英文翻成中文；点译文后面的 [复制译文]，Ctrl+C 复制，到聊天框 Ctrl+V 发出去")
 		Say("地图：回答里的 [地图标记] 链接点了才在地图上放游戏自带的标记（问题里说“标到地图”“帮我导航”“带我去”会直接标第一个）")
-		Say("采购清单：DSH 列出要买的材料后，点 [加进 Auctionator] 或打 /dshc buy，才会放进 Auctionator 购物清单「" .. BUY_LIST .. "」（问题里说“加进购物清单”也行）")
+		Say(T("采购清单：DSH 列出要买的材料后，点 [加进 Auctionator] 或打 /dshc buy，才会放进 Auctionator 购物清单「%s」（问题里说“加进购物清单”也行）"):format(BUY_LIST))
 		Say("快捷提问：点 DSH 按钮（“打字提问”可切频道；等回答时按钮旁显示“正在回复…”），或在 按键设置 › DSH 频道 绑快捷键 · /dshc add 问题 · /dshc del 编号 · /dshc list · /dshc button on|off|reset")
-		Say("拍卖行：窗口上方右侧的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏")
-		Say("盯盘：拍卖行窗口上方的 [DSH 盯盘] 每 15 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒，面板里点 [买] 才买 · /dshc scan 查看用法")
-		Say("大盘：/dshc index（或 DSH 按钮的菜单）打开曲线：整体涨跌、星期几便宜；也可以直接问“大盘怎么样”")
+		Say(T("拍卖行：窗口上方右侧的 [DSH 买卖] 把常用物品加进收藏、读出现价，交给 DSH 列出现在值得买和值得卖的 · /dshc fav on|off 加上或撤掉这些收藏"))
+		Say(T("盯盘：拍卖行窗口上方的 [DSH 盯盘] 每 15 秒左右查一遍常用物品的现价，整批能赚 1 金以上就提醒，面板里点 [买]（或按你设的购买快捷键）才买 · /dshc scan 查看用法"))
+		Say(T("大盘：/dshc index（或 DSH 按钮的菜单）打开曲线：整体涨跌、星期几便宜；也可以直接问“大盘怎么样”"))
 		Say("/dshc chatdiag 查看最近一次切频道的诊断记录")
 	end
 end
@@ -1056,7 +1081,7 @@ driver:SetScript("OnEvent", function(_, event, arg)
 		end
 		if ns.AuctionPanel then
 			local ok, err = pcall(ns.AuctionPanel.Init)
-			if not ok then Say("拍卖行的 DSH 买卖按钮没加载：" .. tostring(err)) end
+			if not ok then Say(T("拍卖行的 DSH 买卖按钮没加载：") .. tostring(err)) end
 		end
 		Voice:Available()
 	elseif event == "AUCTION_HOUSE_SHOW" then
@@ -1066,7 +1091,7 @@ driver:SetScript("OnEvent", function(_, event, arg)
 				local terms, api = pendingAH, AuctionatorAPI()
 				if not (terms and api and AuctionHouseShown()) then return end
 				local ok, how = pcall(function() local _, _, h = CreateList(api, terms, true) return h end)
-				if ok and how == "open" then Say("采购清单已在 Auctionator 购物页「" .. BUY_LIST .. "」打开，买不买你自己点。") end
+				if ok and how == "open" then Say(T("采购清单已在 Auctionator 购物页「%s」打开，买不买你自己点。"):format(BUY_LIST)) end
 			end)
 		end
 	elseif event == "DISPLAY_SIZE_CHANGED" or event == "UI_SCALE_CHANGED" or event == "GX_RESTARTED" then

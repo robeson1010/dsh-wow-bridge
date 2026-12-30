@@ -13,6 +13,7 @@
 -- event and stay in Blizzard's or Auctionator's own buttons.
 local ADDON, ns = ...
 local Core = ns.Core
+local T = Core.T                              -- the text in the language picked in the DSH menu
 
 local AuctionPanel = {}
 ns.AuctionPanel = AuctionPanel
@@ -135,27 +136,29 @@ end
 local function SetBusy(v)
 	busy = v
 	if button then
-		button:SetText(v and "正在读价格…" or "DSH 买卖")
+		button:SetText(v and T("正在读价格…") or T("DSH 买卖"))
 		button:SetEnabled(not v)
 	end
 end
 
+function AuctionPanel.OnLanguage() SetBusy(busy) end
+
 function AuctionPanel.Click()
-	if busy then return Core.Say("正在读拍卖行价格，稍等。") end
-	if not (type(C_AuctionHouse) == "table" and Core.AuctionHouseShown()) then return Core.Say("先打开拍卖行。") end
-	if Core.AuctionHouseBusy() then return Core.Say("你正在拍卖行操作（购买确认框、弹窗或输入框开着），完成后再点。") end
-	if not FavoritesReady() then return Core.Say("拍卖行收藏暂时不可用，过几秒再点。") end
-	if #Watch() == 0 then return Core.Say("没有常用物品清单（Watchlist.lua 没加载：完整退出游戏再进）。") end
+	if busy then return Core.Say(T("正在读拍卖行价格，稍等。")) end
+	if not (type(C_AuctionHouse) == "table" and Core.AuctionHouseShown()) then return Core.Say(T("先打开拍卖行。")) end
+	if Core.AuctionHouseBusy() then return Core.Say(T("你正在拍卖行操作（购买确认框、弹窗或输入框开着），完成后再点。")) end
+	if not FavoritesReady() then return Core.Say(T("拍卖行收藏暂时不可用，过几秒再点。")) end
+	if #Watch() == 0 then return Core.Say(T("没有常用物品清单（Watchlist.lua 没加载：完整退出游戏再进）。")) end
 	SetBusy(true)
 	SetFavorites(true, function(added, full, removed)
-		if removed > 0 then Core.Say(("已撤掉 %d 个 DSH 以前加的、已不在常用物品清单里的收藏。"):format(removed)) end
-		if added > 0 then Core.Say(("已把 %d 种常用物品加进拍卖行收藏（/dshc fav off 可以撤掉）。"):format(added)) end
-		if full then Core.Say("拍卖行收藏满了，有些常用物品没加进去：删掉几个不用的收藏再点。") end
+		if removed > 0 then Core.Say(T("已撤掉 %d 个 DSH 以前加的、已不在常用物品清单里的收藏。"):format(removed)) end
+		if added > 0 then Core.Say(T("已把 %d 种常用物品加进拍卖行收藏（/dshc fav off 可以撤掉）。"):format(added)) end
+		if full then Core.Say(T("拍卖行收藏满了，有些常用物品没加进去：删掉几个不用的收藏再点。")) end
 		local function read() ReadPrices(function(items, why)
 			SetBusy(false)
-			if why == "closed" then return Core.Say("拍卖行关了，价格没读完。") end
-			if not items or #items == 0 then return Core.Say("没读到收藏物品的价格（拍卖行没回结果），过一会儿再点。") end
-			Core.Say(("读到 %d 种常用物品的现价，交给 DSH 对比……"):format(#items))
+			if why == "closed" then return Core.Say(T("拍卖行关了，价格没读完。")) end
+			if not items or #items == 0 then return Core.Say(T("没读到收藏物品的价格（拍卖行没回结果），过一会儿再点。")) end
+			Core.Say(T("读到 %d 种常用物品的现价，交给 DSH 对比……"):format(#items))
 			Core:AskLive(QUESTION, { items = items, listed = #Watch() })
 		end) end
 		if ns.Scanner then ns.Scanner.Before(read) else read() end
@@ -167,18 +170,18 @@ local function MakeButton()
 	if button or type(frame) ~= "table" or type(frame.GetObjectType) ~= "function" then return end
 	button = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
 	button:SetSize(110, 22)
-	button:SetText("DSH 买卖")
+	button:SetText(T("DSH 买卖"))
 	-- just above the window's top-right corner (other addons put theirs above its top-left: ProfLevelHelper)
 	button:SetPoint("BOTTOMRIGHT", frame, "TOPRIGHT", -30, 2)
 	button:SetScript("OnClick", function()
 		local ok, err = pcall(AuctionPanel.Click)
-		if not ok then SetBusy(false) Core.Say("DSH 买卖出错：" .. tostring(err)) end
+		if not ok then SetBusy(false) Core.Say(T("DSH 买卖出错：") .. tostring(err)) end
 	end)
 	button:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_TOP")
-		GameTooltip_SetTitle(GameTooltip, "DSH 买卖")
-		GameTooltip:AddLine("把常用物品加进拍卖行收藏，读出它们现在的价格，交给 DSH 对比网上的参考价，在聊天框列出现在值得买和值得卖的。", 1, 1, 1, true)
-		GameTooltip:AddLine("买和卖都由你自己点。/dshc fav off 撤掉加的收藏。", 0.7, 0.7, 0.7, true)
+		GameTooltip_SetTitle(GameTooltip, T("DSH 买卖"))
+		GameTooltip:AddLine(T("把常用物品加进拍卖行收藏，读出它们现在的价格，交给 DSH 对比网上的参考价，在聊天框列出现在值得买和值得卖的。"), 1, 1, 1, true)
+		GameTooltip:AddLine(T("买和卖都由你自己点。/dshc fav off 撤掉加的收藏。"), 0.7, 0.7, 0.7, true)
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -208,13 +211,13 @@ Core.commands.fav = function(rest)
 	if arg ~= "on" and arg ~= "off" then
 		local n = 0
 		for _ in pairs(db.added) do n = n + 1 end
-		return Core.Say(("/dshc fav on 把 %d 种常用物品加进拍卖行收藏 · /dshc fav off 撤掉 DSH 加的 %d 个（你自己收藏的不动）。在拍卖行里用。"):format(#Watch(), n))
+		return Core.Say(T("/dshc fav on 把 %d 种常用物品加进拍卖行收藏 · /dshc fav off 撤掉 DSH 加的 %d 个（你自己收藏的不动）。在拍卖行里用。"):format(#Watch(), n))
 	end
-	if not (Core.AuctionHouseShown() and FavoritesReady()) then return Core.Say("先打开拍卖行再用。") end
-	if busy then return Core.Say("正在读拍卖行价格，稍等。") end
+	if not (Core.AuctionHouseShown() and FavoritesReady()) then return Core.Say(T("先打开拍卖行再用。")) end
+	if busy then return Core.Say(T("正在读拍卖行价格，稍等。")) end
 	SetFavorites(arg == "on", function(added, full, removed)
-		Core.Say(arg == "on" and ("加进收藏 %d 种%s%s。"):format(added, full and "（收藏满了，没加完）" or "",
-				removed > 0 and ("，撤掉不在清单里的 %d 个"):format(removed) or "")
-			or ("撤掉了 DSH 加的 %d 个收藏。"):format(removed))
+		Core.Say(arg == "on" and T("加进收藏 %d 种%s%s。"):format(added, full and T("（收藏满了，没加完）") or "",
+				removed > 0 and T("，撤掉不在清单里的 %d 个"):format(removed) or "")
+			or T("撤掉了 DSH 加的 %d 个收藏。"):format(removed))
 	end)
 end

@@ -179,11 +179,47 @@ const by = (x) => `${Math.abs(x) < 0.0095 ? (Math.abs(x) * 100).toFixed(1) : Mat
 export const dateText = (day) => { const d = new Date(day * 1000); return `${d.getUTCMonth() + 1} 月 ${d.getUTCDate()} 日`; };
 const agoText = (asOf, now) => { const m = Math.max(0, Math.round((now / 1000 - asOf) / 60)); return m < 90 ? `${m} 分钟前的快照` : `${Math.round(m / 60)} 小时前的快照`; };
 
-const nowLine = (g) => {
-  const flat = g.low.away < 0.005 ? `就是近 ${g.span} 天的最低点` : g.high.away > -0.005 ? `就是近 ${g.span} 天的最高点`
-    : `比近 ${g.span} 天的最低点（${dateText(g.low.day)}）高 ${by(g.low.away)}，比最高点（${dateText(g.high.day)}）低 ${by(g.high.away)}`;
-  return `${g.name}：${g.change7 === undefined ? '' : `7 天 ${pct(g.change7)}，`}${flat}`;
+// what the game window says, in its two languages (the chat only speaks Chinese). No ";" in them: it splits the packet
+const NAMES_EN = { common: 'common items', use: 'consumables', elixir: 'elixirs and potions', flask: 'flasks' };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const cut = `${HAGGLE * 100}%`, fee = `${AH_CUT * 100}%`;
+const PHRASES = {
+  zh: {
+    weekdays: WEEKDAYS, date: dateText, name: (g) => g.name, list: (names) => names.join('、'), days: (d) => d.join('、'),
+    lowest: (n) => `就是近 ${n} 天的最低点`, highest: (n) => `就是近 ${n} 天的最高点`,
+    between: (n, low, up, high, down) => `比近 ${n} 天的最低点（${low}）高 ${up}，比最高点（${high}）低 ${down}`,
+    now: (who, week, where) => `${who}：${week ? `7 天 ${week}，` : ''}${where}`, stop: '。',
+    noDay: '现在看不出哪个星期几更便宜，按价格买就行，不用等日子。',
+    today: (date, utc, day) => `今天（${date}${utc ? '，按 UTC 日期' : ''}）是${day}`,
+    buyNow: (today, who, dear) => `${today}，${who}通常今天最便宜，要囤货可以今天买；要卖，等${dear}前后。`,
+    wait: (today, who, day, date, dear) => `${today}。${who}不急用的，等${day}（${date}）再买；要卖，挑${dear}前后挂上。`,
+    other: (who, day, date, dear) => `${who}是${day}（${date}）最便宜，${dear}最贵。`,
+    rest: (who) => `${who}看不出这样的规律，按价格买。`,
+    trip: (net, buy, sell, who, n, lost, x, left) => `只靠日子倒卖${net < 0.05 ? '不划算' : '赚得不多'}：${buy}买、下个${sell}卖，${who}最近 ${n} 次的中位数是${lost ? '跌' : '涨'} ${x}，扣掉让价 ${cut} 和手续费 ${fee} ${net < 0 ? '还亏' : '只赚'} ${left}。`,
+    end: '这只是最近几周的统计，节日、新团本会打乱它。',
+  },
+  en: {
+    weekdays: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+    date: (day) => { const d = new Date(day * 1000); return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`; },
+    name: (g) => NAMES_EN[g.key] ?? g.name, list: (names) => names.join(' and '), days: (d) => d.join(' or '),
+    lowest: (n) => `at the low of the last ${n} days`, highest: (n) => `at the high of the last ${n} days`,
+    between: (n, low, up, high, down) => `${up} above the low (${low}) and ${down} below the high (${high}) of the last ${n} days`,
+    now: (who, week, where) => `${cap(who)}: ${week ? `${week} in 7 days, ` : ''}${where}`, stop: '.',
+    noDay: 'No weekday is clearly cheaper now: go by the price, there is no day worth waiting for.',
+    today: (date, utc, day) => `Today (${date}${utc ? ', UTC' : ''}) is ${day}`,
+    buyNow: (today, who, dear) => `${today}, usually the cheapest day for ${who}: a good day to stock up. To sell, wait for ${dear}.`,
+    wait: (today, who, day, date, dear) => `${today}. For ${who} you do not need yet, wait for ${day} (${date}). To sell, post around ${dear}.`,
+    other: (who, day, date, dear) => `${cap(who)}: cheapest on ${day} (${date}), dearest on ${dear}.`,
+    rest: (who) => `${cap(who)}: no such pattern, go by the price.`,
+    trip: (net, buy, sell, who, n, lost, x, left) => `Flipping by weekday alone ${net < 0.05 ? 'does not pay' : 'pays little'}: bought on ${buy} and sold the next ${sell}, ${who} ${lost ? 'lost' : 'gained'} ${x} (median of the last ${n} times). After undercutting by ${cut} and the ${fee} fee that is ${net < 0 ? 'a loss' : 'only a gain'} of ${left}.`,
+    end: 'This is only what the last few weeks show. Holidays and new raids upset it.',
+  },
 };
+
+const nowLine = (g, P = PHRASES.zh) => P.now(P.name(g), g.change7 === undefined ? '' : pct(g.change7),
+  g.low.away < 0.005 ? P.lowest(g.span) : g.high.away > -0.005 ? P.highest(g.span)
+    : P.between(g.span, P.date(g.low.day), by(g.low.away), P.date(g.high.day), by(g.high.away)));
 const weekLine = (g) => {
   const w = g.week;
   if (!w) return `${g.name}：能用的天数还不够，看不出星期规律`;
@@ -194,23 +230,23 @@ const weekLine = (g) => {
 
 // What to do with it, for the groups given: a few sentences, also shown in the game window. The days are UTC days
 // as the prices are; where this computer's calendar says otherwise, the sentence says so.
-export function advice(groups, now = Date.now()) {
+export function advice(groups, now = Date.now(), lang = 'zh') {
+  const P = lang === 'en' ? PHRASES.en : PHRASES.zh, day = (i) => P.weekdays[i], names = (list) => P.list(list.map(P.name));
   const today = Math.floor(now / 1000 / DAY) * DAY, wd = weekdayOf(today), out = [];
   const g = groups.find((x) => x.week?.steady);
-  if (!g) return ['现在看不出哪个星期几更便宜，按价格买就行，不用等日子。'];
+  if (!g) return [P.noDay];
   const w = g.week, wait = (w.cheap - wd + 7) % 7, same = groups.filter((x) => x.week?.steady && x.week.cheap === w.cheap);
-  const who = same.map((x) => x.name).join('、'), dear = [...new Set(same.map((x) => x.week.dear))].sort().map((d) => WEEKDAYS[d]).join('、');
-  const utc = (new Date(now).getDay() + 6) % 7 === wd ? '' : '，按 UTC 日期', date = `今天（${dateText(today)}${utc}）是${WEEKDAYS[wd]}`;
-  out.push(wait === 0 ? `${date}，${who}通常今天最便宜，要囤货可以今天买；要卖，等${dear}前后。`
-    : `${date}。${who}不急用的，等${WEEKDAYS[w.cheap]}（${dateText(today + wait * DAY)}）再买；要卖，挑${dear}前后挂上。`);
-  for (const x of groups) if (x.week?.steady && !same.includes(x)) out.push(`${x.name}是${WEEKDAYS[x.week.cheap]}（${dateText(today + ((x.week.cheap - wd + 7) % 7) * DAY)}）最便宜，${WEEKDAYS[x.week.dear]}最贵。`);
+  const dear = P.days([...new Set(same.map((x) => x.week.dear))].sort().map(day));
+  const date = P.today(P.date(today), (new Date(now).getDay() + 6) % 7 !== wd, day(wd));
+  out.push(wait === 0 ? P.buyNow(date, names(same), dear) : P.wait(date, names(same), day(w.cheap), P.date(today + wait * DAY), dear));
+  for (const x of groups) if (x.week?.steady && !same.includes(x)) out.push(P.other(P.name(x), day(x.week.cheap), P.date(today + ((x.week.cheap - wd + 7) % 7) * DAY), day(x.week.dear)));
   const rest = groups.filter((x) => !x.week?.steady);
-  if (rest.length) out.push(`${rest.map((x) => x.name).join('、')}看不出这样的规律，按价格买。`);
+  if (rest.length) out.push(P.rest(names(rest)));
   if (w.trip !== undefined) {
     const net = (1 + w.trip) * (1 - HAGGLE) * (1 - AH_CUT) - 1;      // resold as foreverah.js netOf counts it
-    out.push(`只靠日子倒卖${net < 0.05 ? '不划算' : '赚得不多'}：${WEEKDAYS[w.cheap]}买、下个${WEEKDAYS[w.dear]}卖，${g.name}最近 ${w.trips} 次的中位数是${w.trip < 0 ? '跌' : '涨'} ${by(w.trip)}，扣掉让价 ${HAGGLE * 100}% 和手续费 ${AH_CUT * 100}% ${net < 0 ? '还亏' : '只赚'} ${by(net)}。`);
+    out.push(P.trip(net, day(w.cheap), day(w.dear), P.name(g), w.trips, w.trip < 0, by(w.trip), by(net)));
   }
-  out.push('这只是最近几周的统计，节日、新团本会打乱它。');
+  out.push(P.end);
   return out;
 }
 
@@ -230,17 +266,19 @@ export function indexText({ index, faction, server = '欧服 PvP', credit, now =
 
 // what the addon's window draws (addon/DSHChat/MarketIndex.lua): "I1;<snapshot>;<first day>", "H;<auction house>", then per
 // curve "G;<name>;<items>;<index x10 per day, empty: no value>", "W;<name>;<steady 0|1>;<seven weekdays, tenths of a
-// percent>", and "T;<sentence>". Errors: "E1;<why>". The sentences are about the two curves only.
+// percent>", and "T;<sentence>". Errors: "E1;<why>". The sentences are about the two curves only. lang "en": names and
+// sentences in English; the house stays as it is (the addon says it in its language, Core.House).
 const plain = (s) => String(s).replace(/[;\r\n]/g, ' ');
-export function indexPacket(index, house = '', now = Date.now()) {
+export function indexPacket(index, house = '', now = Date.now(), lang = 'zh') {
+  const P = lang === 'en' ? PHRASES.en : PHRASES.zh, name = (g) => plain(cap(P.name(g)));
   const first = index.days[0], n = Math.round((index.days.at(-1) - first) / DAY) + 1, groups = index.groups.slice(0, 2);
   const lines = [`I1;${Math.floor(index.asOf)};${first}`, `H;${plain(house)}`];
   for (const g of groups) {
     const v = Array.from({ length: n }, (_, i) => { const k = index.days.indexOf(first + i * DAY); return g.levels[k] ? Math.round(g.levels[k] * 10) : ''; });
-    lines.push(`G;${plain(g.name)};${g.n};${v.join(',')}`);
+    lines.push(`G;${name(g)};${g.n};${v.join(',')}`);
   }
-  for (const g of groups) if (g.week) lines.push(`W;${plain(g.name)};${g.week.steady ? 1 : 0};${g.week.days.map((x) => Math.round(x * 1000)).join(',')}`);
-  for (const g of groups) lines.push(`T;${plain(nowLine(g))}。`);
-  for (const t of advice(groups, now)) lines.push(`T;${plain(t)}`);
+  for (const g of groups) if (g.week) lines.push(`W;${name(g)};${g.week.steady ? 1 : 0};${g.week.days.map((x) => Math.round(x * 1000)).join(',')}`);
+  for (const g of groups) lines.push(`T;${plain(nowLine(g, P))}${P.stop}`);
+  for (const t of advice(groups, now, lang)) lines.push(`T;${plain(t)}`);
   return lines.join('\n');
 }

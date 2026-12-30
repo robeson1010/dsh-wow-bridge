@@ -4,6 +4,7 @@ textures and lines are recorded with their places. Run:  py -3.12 test/index_off
 import base64
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -173,6 +174,40 @@ def main():
         h.tick(1.5)
         assert any('没能更新' in t for t in texts()) and not [l for l in c.chat if '150 秒' in l], 'the window says it, not the chat'
         print('OK  the link, a source that is down, no answer')
+        # 6. in English: asked again in that language; an answer still on its way in the other one is not shown
+        c.clock += 700
+        del sent[:]
+        M.OnText(good.encode())
+        h.flush_voice = lambda: (sent.extend(json.loads(base64.b64decode(t.split(':', 3)[3]).decode('utf-8')) for t in c.spoken), c.spoken.clear())
+        h.ns.Core.SetLanguage(True)
+        h.tick(0.1)
+        assert [s.get('lang') for s in sent] == ['en'] and not objects(b'Line') and 'Getting the market data, usually a few seconds…' in texts(), (sent, texts())
+        h.ns.Core.SetLanguage(False)
+        h.tick(0.1)
+        assert len(sent) == 1, 'one question at a time'
+        M.OnText(good.encode())
+        h.tick(0.1)
+        assert len(sent) == 2 and 'lang' not in sent[1] and any('正在取大盘数据' in t for t in texts()), 'the English answer came too late: asked again'
+        h.ns.Core.SetLanguage(True)
+        M.OnText(good.encode())
+        h.tick(0.1)
+        assert len(sent) == 3 and sent[2]['lang'] == 'en'
+        M.OnText(good.replace('H;欧服', 'H;欧服 PvP 部落').replace('1798563600', str(int(os.path.getmtime(__file__)))).encode())
+        shown = texts()
+        assert objects(b'Line') and 'Weekday' in shown and any('Mon' in t for t in shown) and any(t.startswith('EU PvP Horde · first day = 100 · data: ') for t in shown), shown
+        assert any(t.startswith('A (40) 98') for t in shown) and not [t for t in shown if re.search('[\u4e00-\u9fff]', t)], shown
+        h.ns.Core.SetLanguage(False)
+        # switched while it waits and no answer ever comes: the window says so, nothing is asked again behind the player's back
+        h.tick(0.1)
+        assert any('正在取大盘数据' in t for t in texts())
+        h.ns.Core.SetLanguage(True)
+        h.tick(0.1)
+        n_sent = len(sent)
+        c.clock += 151
+        h.tick(1.5)
+        assert len(sent) == n_sent and any('No answer after 150 seconds' in t for t in texts()), texts()
+        h.ns.Core.SetLanguage(False)
+        print('OK  English: asked again in the language picked')
         assert len(g.FRAMES) - n < 400
     except AssertionError as e:
         ok = False

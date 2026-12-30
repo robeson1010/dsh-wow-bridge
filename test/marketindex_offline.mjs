@@ -143,6 +143,20 @@ const EU = { region: 'eu', ruleset: 'pvp', faction: 'Horde', label: '欧服 PvP'
 const umbral = { house: async (...a) => { asked.push(a); return { index: I }; } };
 assert.equal(await indexReply(EU, { umbral, now: NOW }), P);
 assert.deepEqual(asked[0][0], { region: 'eu', ruleset: 'pvp', faction: 'horde' });
+{ // the same packet in English: the numbers alike, the words not; the house stays for the addon to say
+  const E = await indexReply(EU, { umbral, now: NOW, lang: 'en' }), e = E.split('\n'), zh = P.split('\n');
+  assert.equal(e.length, zh.length);
+  assert.ok(e[1] === zh[1] && !/[\u3000-\u9fff\uff00-\uffef]/.test(e.filter((_, i) => i !== 1).join('')) && Buffer.byteLength(E) < 4000 && !/NaN|undefined/.test(E), E);
+  assert.ok(e[2].startsWith('G;Common items;40;') && e[2].split(';').slice(2).join() === zh[2].split(';').slice(2).join(), E);
+  assert.ok(e.every((l) => !l.startsWith('T;') || l.split(';').length === 2) && e.includes('T;Today (29 Dec) is Tuesday. For common items and consumables you do not need yet, wait for Saturday (2 Jan). To sell, post around Wednesday.'), E);
+  assert.equal(await indexReply(EU, { umbral, now: NOW, lang: 'constructor' }), P, 'an unknown language: Chinese');
+  assert.match(await indexReply({ ...EU, region: 'cn' }, { umbral, now: NOW, lang: 'en' }), /^E1;The market curves work for EU and US servers only/);
+  const as = (g, week) => ({ ...g, week: { ...g.week, ...week } }), [x, y] = I.groups, day = (s) => Date.parse(s);
+  assert.equal(advice([x], day('2027-01-02T12:00:00Z'), 'en')[0], 'Today (2 Jan) is Saturday, usually the cheapest day for common items: a good day to stock up. To sell, wait for Wednesday.');
+  assert.deepEqual(advice([x, as(y, { cheap: 6 })], NOW, 'en').slice(1, 2), ['Consumables: cheapest on Sunday (3 Jan), dearest on Wednesday.']);
+  assert.ok(advice([as(x, { steady: false }), y], NOW, 'en').includes('Common items: no such pattern, go by the price.'));
+  assert.equal(advice([as(x, { steady: false })], NOW, 'en')[0], 'No weekday is clearly cheaper now: go by the price, there is no day worth waiting for.');
+}
 assert.ok((await indexReply({ ...EU, region: 'cn' }, { umbral, now: NOW })).startsWith('E1;'));
 assert.ok((await indexReply(EU, { umbral: { house: async () => ({ index: null }) }, now: NOW })).startsWith('E1;'));
 assert.equal(await indexReply(EU, { umbral: { house: async () => ({ index: null }), lastIndex: () => I }, now: NOW }), P, 'an empty history: the last one');

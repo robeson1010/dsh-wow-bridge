@@ -611,9 +611,9 @@ export function apply(ctx, config) {
     if (type === 'ping') {
       text = `链路正常：语音上行、字体回传都通了。桥接模式：dsh web 插件（预设 ${cfg.preset}，${store.get(key)?.sessionId ? '续接已有对话' : '下个问题开新对话'}）。`;
     } else if (type === 'watch') {
-      text = await watchReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log });
+      text = await watchReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log, lang: req.lang });
     } else if (type === 'index') {
-      text = await indexReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), { umbral, log });
+      text = await indexReply(serverInfo(readSettings(cfg.dataDir), factionOf(req.ctx ?? {})), { umbral, log, lang: req.lang });
     } else if (type === 'reset') {
       store.drop(key);
       text = '好的，已开新对话：之后的问题不再带之前的上下文（旧对话还在 dsh web 的会话列表里）。';

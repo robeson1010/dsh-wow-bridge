@@ -81,14 +81,14 @@ async function run() {
   // the reference prices of the addon's AH watch: no DSH call (--echo: two fixed lines, for the tests)
   const watchAnswer = (req) => (MODE === 'echo'
     ? watchText('U', Date.now() / 1000, [{ id: 12360, ref: 235000, ceiling: 163149, cap: 76, more: [152, 240000, 250000, -11.3, 88, 220802, 387403] }, { id: 8170, ref: 1250, ceiling: 866, cap: 2532 }], '欧服 PvP 部落')
-    : watchReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log }));
+    : watchReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), req.ids, { umbral, foreverAh, log, lang: req.lang }));
   // the market index window, the same way (--echo: three weeks from Monday 7 December 2026, a day without prices)
   const indexAnswer = (req) => (MODE === 'echo'
     ? [`I1;${Math.floor(Date.now() / 1000) - 7200};1796601600`, 'H;欧服 PvP 部落',
       `G;常用物品;40;${Array.from({ length: 21 }, (_, i) => (i === 9 ? '' : 1000 + (i % 7) * 50)).join(',')}`,
       `G;消耗品;169;${Array.from({ length: 21 }, (_, i) => 1000 - i * 10).join(',')}`,
       'W;常用物品;1;3,15,35,28,-28,-44,-23', 'W;消耗品;0;-3,3,34,43,-24,-59,-25', 'T;常用物品：7 天 -0.8%。', 'T;今天是周二。'].join('\n')
-    : indexReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), { umbral, log }));
+    : indexReply(serverInfo(readSettings(DATA), factionOf(req.ctx ?? {})), { umbral, log, lang: req.lang }));
 
   const watch = new GameWatch({
     log,

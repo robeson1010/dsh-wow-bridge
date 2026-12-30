@@ -3,7 +3,7 @@
 在《魔兽世界：无限》聊天框里加一个只在本地的 **[DSH] 频道**：在里面提问，由你电脑上的 DeepSeek Harness（DSH）回答，回答显示在聊天框里。
 还能翻译（中文 ↔ 英文），查拍卖行行情和制作利润，在地图上标位置，把要买的材料放进 Auctionator 购物清单。
 
-DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. While the Auction House is open it can watch about 160 common items for low prices; it buys only when you click. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
+DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game chat to DeepSeek Harness. It supports Auction House prices, crafting profit rankings, clickable item links, Auctionator shopping lists, map pins, and Chinese–English translation. While the Auction House is open it can watch about 160 common items for low prices; it buys only when you click, or press a key you have set for it. The auction house windows are in Chinese or English (DSH button › 拍卖行界面语言 / Auction house language); the chat answers are in Chinese. The addon requires the DSH Web bridge and the DSH Bridge voice engine.
 
 ```
 游戏里 /dsh 提问（可以 Shift 点物品）
@@ -14,7 +14,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
   → 插件加载字体、量出宽度读回回答，打印到聊天框（提到的物品变成可点链接）
 ```
 
-不读游戏内存、不模拟按键，不会替你发言。只有你自己点盯盘面板里的 [买]，才会买那一笔；插件不会自动购买、出价、上架或出售。
+不读游戏内存、不模拟按键，不会替你发言。只有你自己点盯盘面板里的 [买]，或者按你自己设的购买快捷键，才会买那一笔；插件不会自动购买、出价、上架或出售。
 
 ## 安装
 
@@ -35,7 +35,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
    - **升级**：dsh web 每 6 小时到 GitHub 检查一次，打开设置页时也会检查。
      - 点“升级到 x”：装好后自动重启 dsh web（重启后的 dsh web 在后台运行，不在原来的终端窗口里）。
      - “有新版本时自动下载安装”（默认开）：在后台装好，不打断你；设置页出现“重启 dsh web”，点了才生效。
-     - 升级后插件会把游戏插件同步到新版本（游戏开着时 `/reload` 生效；0.6.0 加了新窗口，要完整退出游戏再进）。DSH 桌面版由桌面版自己重启。
+     - 升级后插件会把游戏插件同步到新版本（游戏开着时 `/reload` 生效；0.6.0 和 0.6.3 加了新文件，要完整退出游戏再进）。DSH 桌面版由桌面版自己重启。
 3. 开游戏，在角色选择界面的插件列表里确认 **DSH 频道** 已启用，进游戏后输入 `/dshc test`。
 
 ## 平时怎么用
@@ -59,21 +59,27 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
     - **买卖行情**：在一份大交易量常见物品清单里，现在最值得买和最值得卖的是什么、什么价。价格要在拍卖行核实，买卖自己点。
     - **买卖时段**：一周里哪天、一天里几点买卖最划算（第一次问，几点的统计要等约两分钟）。
     - **大盘曲线**：打开一个小窗口（也可以 `/dshc index`，或者点盯盘面板上的 [大盘曲线]），画出常用物品和消耗品最近 42 天的整体价格、星期几便宜、现在是高是低和一句建议。不用 AI，几秒钟就好。Data by [Umbral Market](https://umbralmarket.com/forever)。
+    - **盯盘：声音和快捷键**：有低价货时响不响，和用来购买的键（见下面的 [DSH 盯盘]）。
+    - **拍卖行界面语言 / Auction house language**：盯盘、[DSH 买卖]、大盘曲线、采购清单的提示和菜单里相关的几项，中文或 English。DSH 聊天和回答一直是中文，物品名跟游戏客户端走。
     - 你自己的问题。
   - **拍卖行的 [DSH 买卖] 按钮**（欧服、美服；在拍卖行窗口上方的右侧）：点一下，插件把 40 种常用物品加进拍卖行的**收藏**
     （星标；你自己收藏的不动，`/dshc fav off` 只撤掉 DSH 加的），用拍卖行自己的收藏搜索读出它们**现在的价格**，交给 DSH。
     DSH 用这些游戏里的现价对比网上的参考价（市场价、历史价、日销量），在聊天框列出现在值得买的和值得卖的。
     之后每次打开拍卖行，“购买”页先显示的就是这些收藏和它们的现价。买和卖都由你自己点。
   - **拍卖行的 [DSH 盯盘] 按钮**（欧服、美服；在 [DSH 买卖] 左边）：点一下开始，每 15 秒左右查一遍约 160 种物品的现价（常用物品，加上合剂、药剂、药水、
-    武器油和石头、食物、炸弹等消耗品；单价低于 10 银的不看），再点一次或关掉拍卖行就停。面板上的 **[看全部]** 可以换成只看消耗品、只看其他。
+    武器油和石头、食物、炸弹等消耗品；单价低于 10 银的不看），再点一次或关掉拍卖行就停。面板上的 **[看全部]** 可以换成只看消耗品、只看其他（有 [买] 的低价货一直显示）。
     右边的面板有两页，滚轮翻看，鼠标停在一行上看详情（在售数量、30 天最低和最高价、挂出去能卖掉的比例）：
     - **收**：现价（比上一轮便宜了就变绿）、平时的价格（14 天均价）、**最高收价**（按参考价让 5% 卖出、再扣 5% 手续费，还能净赚 30% 的买价）、每天真实卖出多少、7 天涨跌。
       有值得收的，那一行出现 **[买 N 个]**，聊天框提醒一次并响一声（整批赚的不超过 1 金就没有按钮、也不提醒；装备和包没有按钮，点那一行自己买）。
     - **卖**：现价比参考价（14 天均价和长期均价里高的那个）高多少、卖一个到手多少，高出 15% 以上算值得卖；你背包里有的排在前面，点那一行或 **[卖 N 个]** 就把它放进暴雪的出售页，数量、价格和上架由你自己定。
-    - **[买 N 个]**：点一下就买下算好的那几个低价货。总价比鼠标提示里的高，或者一笔超过 100 金，要再点一次 **[确认]**；超过最高收价，或者整批赚不到 1 金了，就不买。游戏不让一次买完的话，会自动改成每次都点两下。
-      **你不点就不会买**；同一种物品买够半天的销量就不再推荐。有 [买] 的那几行每 5 秒左右重读一次，货没了按钮就撤掉；抢手的低价货几秒就没，看到要尽快点。点一行的其他地方打开暴雪的购买页。
+    - **[买 N 个]**：点一下就买下算好的那几个低价货。总价比鼠标提示里的高（或者低了一成以上），或者一笔超过 100 金，要再点一次 **[确认]**；超过最高收价，或者整批赚不到 1 金了，就不买。游戏不让一次买完的话，会自动改成每次都点两下。
+      **你不点（也不按自己设的快捷键）就不会买**；同一种物品买够半天的销量就不再推荐。有 [买] 的那几行每 5 秒左右重读一次，货没了按钮就撤掉；抢手的低价货几秒就没，看到要尽快点。点一行的其他地方打开暴雪的购买页。
+    - **声音**：有低价货时响一声。在 DSH 按钮菜单 › **盯盘：声音和快捷键** 里关掉或打开（`/dshc scan sound` 也行）。
+    - **购买快捷键**：默认没有。在同一个菜单里设：按下想用的键（可以加 Shift、Ctrl、Alt），或者在小窗口上点鼠标侧键。
+      盯盘开着时，按一下等于点最上面那一行的 **[买 N 个]**，规则完全一样：一次只买一笔，超过 100 金或者总价变贵了要再按一次。
+      那一行不在眼前（在“卖”页，或者翻到下面了）时，第一下只翻回去给你看，不买。盯盘停了、战斗中，这个键恢复原来的作用。
     扫描只读价格，不调用 AI；你自己搜索、购买、上架，或者 Auction Sniper 在扫描时，它会让开。
-    `/dshc scan add` 或 `del` 加物品链接，增减要盯的物品（最多 20 种）；`/dshc scan sound` 开关声音。
+    `/dshc scan add` 或 `del` 加物品链接，增减要盯的物品（最多 20 种）。
     参考价：Data by [Umbral Market](https://umbralmarket.com/forever)，读不到时用 [Forever AH](https://forever-ah.com/)。面板下面写着用的是哪个服务器的价格；在设置里换了服务器，要重开盯盘。
   - **回复状态**：问题发出去还没收到回答时，DSH 按钮旁边显示“正在回复… N 秒”（开新对话、链路测试、
     长回答分段到达时也会显示）；回答到了或 150 秒超时后消失。按钮隐藏时不显示。
@@ -97,7 +103,7 @@ DSHChat is a World of Warcraft: Forever addon for Windows that connects in-game 
       （优先你所在地图上最近的那个）。没装 Questie 时只显示名字。
     - 在地图上点这个标记可以开关追踪。
   - **快捷键**：按 Esc › 选项 › 按键设置 › “DSH 频道”，可以绑两个键：打开快捷菜单（在鼠标位置弹出）、
-    问鼠标指着的物品的行情（指着背包里的物品直接按）。
+    问鼠标指着的物品的行情（指着背包里的物品直接按）。盯盘的购买快捷键不在这里，在 DSH 按钮菜单里设。
   - 自己的问题：`/dshc add 问题`（可以 Shift 点物品，最多 30 条）、`/dshc list`、`/dshc del 编号`。
     按钮：`/dshc button off`（隐藏，快捷键照样能用）、`on`、`reset`（回到默认位置）。
 - 在 dsh web 里：游戏里的对话叫“魔兽 · 角色名-服务器”，可以直接看。在设置页的“游戏对话放在哪里”选一个已有的工作区，它们就排在那下面（插件不会自己建工作区）。

@@ -4,6 +4,7 @@ auction house is a mock. Run:  py -3.12 test/scanner_offline.py
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -631,6 +632,22 @@ def main():
         h.tick(1)
         assert buys() == [f'start {a} 28', 'start 999 1'] and not chat('买到了')
 
+        # a total names no item: while an older answer may still come (the player has just asked for one on
+        # Blizzard's page), nothing is bought, or it would be taken for the new lot's; a total far below the button's
+        # needs a second click
+        row = start()
+        h.lua.execute(b'CLICKING = true C_AuctionHouse.StartCommoditiesPurchase(999, 1) CLICKING = false BUYS = {}')
+        click(row)
+        assert buys() == [] and chat('上一次问价的回答还没到'), buys()
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 20000, 20000)
+        h.tick(1)
+        click(row_of(a))
+        assert [x for x in buys() if x != 'cancel'] == [f'start {a} 28']
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 20000, 560000)
+        h.tick(1)
+        assert not any(x.startswith('pay') for x in buys()) and row_of(a).buy.text.decode() == '确认'
+        g.FIRE(b'COMMODITY_PRICE_UNAVAILABLE')
+
         # an expired quote: the row is drawn again at once, also with every name loaded and a search holding ours back
         h.lua.execute(b'REAL_INFO = C_Item.GetItemInfo C_Item.GetItemInfo = function(id) return "N" .. id, "[N" .. id .. "]" end')
         row = start()
@@ -1025,7 +1042,12 @@ def main():
         panel.only.scripts[b'OnClick'](panel.only)
         assert panel.only.text.decode() == '只看消耗品' and f'共 {len(uses)} 种' in total() and all(r.item.id in uses for r in shown())
         panel.only.scripts[b'OnClick'](panel.only)
-        assert panel.only.text.decode() == '只看其他' and f'共 {len(everything) - len(uses)} 种' in total() and not any(r.item.id in uses for r in shown())
+        # the flask is a find: it was announced, so its [买] stays, whatever is picked
+        assert panel.only.text.decode() == '只看其他' and f'共 {len(everything) - len(uses) + 1} 种' in total()
+        assert [r.item.id for r in shown() if r.item.id in uses] == [flask] and shown()[0].item.id == flask and shown()[0].buy.shown
+        panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
+        assert not any(r.item.id in uses for r in shown()) and panel.tabs.buy.text.decode() == '收（1 笔）'
+        panel.tabs.buy.scripts[b'OnClick'](panel.tabs.buy)
         panel.only.scripts[b'OnClick'](panel.only)
         assert panel.only.text.decode() == '看全部' and f'共 {len(everything)} 种' in total()
         m = len(g.ROUNDS)
@@ -1036,6 +1058,246 @@ def main():
         h.tick(12.5)
         assert chat('连续 3 次没读到价格') and not muted()
         print(f'OK  consumables: {len(everything)} items in {parts} searches a round, late and interrupted ones; the filter button')
+
+        # 5f. the sound: one for several finds at once, none when switched off
+        h.ns.Watchlist.consumables, h.ns.Watchlist.skip = None, None
+        g.TIERS = h.lua.table()
+        g.SOUNDS = 0
+        start()
+        assert g.SOUNDS == 1, g.SOUNDS
+        S.SetSound(False)
+        start()
+        assert g.SOUNDS == 1 and S.SoundOn() is False
+        S.SetSound(True)
+        S.SetSound(True)
+        assert g.SOUNDS == 2 and S.SoundOn() is True and g.DSHChatDB.ah.quiet is None, 'heard once when switched on'
+
+        # 5g. the buy key: none until the player sets one in the menu; bound only while the watch runs, never in combat
+        h.lua.execute(b'''BOUND, KEYSET = {}, nil
+          function SetOverrideBindingClick(owner, priority, key, name) assert(not INCOMBAT and priority == true and _G[name] == owner) BOUND[key] = owner end
+          function ClearOverrideBindings(owner) assert(not INCOMBAT) for k, o in pairs(BOUND) do if o == owner then BOUND[k] = nil end end end
+          function GetBindingText(key) return key == "SHIFT-F" and "s-F" or key end
+          function IsKeyPressIgnoredForBinding(key) return key == "LSHIFT" or key == "UNKNOWN" end
+          function CreateKeyChordStringUsingMetaKeyState(key) return (SHIFT and "SHIFT-" or "") .. key end
+          function GetBindingAction(key) return key == "SHIFT-F" and "TOGGLEBAG" or "" end
+          function GetBindingName(action) return action == "TOGGLEBAG" and "Open the bag" or action end
+          function PRESS(key, up) local b = BOUND[key] if not b then return false end
+            CLICKING = true b.scripts.OnClick(b, "LeftButton", true) CLICKING = false
+            if up ~= false then b.scripts.OnClick(b, "LeftButton", false) end return true end''')
+        bound = lambda: [k.decode() for k in g.BOUND.keys()]
+        press = lambda up=True: g.PRESS(b'SHIFT-F', up)
+        Q = h.ns.QuickMenu
+        row = start()
+        assert bound() == [] and g.DSHChatBuyKey is None, 'no key by default, nothing is even made'
+        Q.AskKey()
+        window = next(f for f in g.FRAMES.values() if f.scripts[b'OnKeyDown'])
+        assert '按下要用来购买的键' in window.text.text.decode() and window.shown is not False
+        down = lambda k: window.scripts[b'OnKeyDown'](window, k)
+        down(b'LSHIFT')
+        for b in (b'LeftButton', b'RightButton'):
+            window.scripts[b'OnMouseDown'](window, b)
+        assert window.shown is not False and g.DSHChatDB.ah.buyKey is None, 'Shift alone or a plain click is no key'
+        down(b'ESCAPE')
+        assert window.shown is False and g.DSHChatDB.ah.buyKey is None
+        Q.AskKey()
+        window.scripts[b'OnMouseDown'](window, b'Button4')
+        assert g.DSHChatDB.ah.buyKey == b'BUTTON4' and bound() == ['BUTTON4'] and not chat('平时是')
+        Q.AskKey()
+        g.SHIFT = True
+        down(b'F')
+        assert g.DSHChatDB.ah.buyKey == b'SHIFT-F' and bound() == ['SHIFT-F'] and window.shown is False, bound()
+        assert chat('购买快捷键设成 s-F') and chat('s-F 平时是“Open the bag”'), c.chat[-3:]
+        h.tick(1)
+        assert any('按 s-F 买 ' in t for t in texts()), 'the status line names the key and the item'
+        # a press is a click on the first [买]: the same rules
+        assert buys() == []
+        press(False)
+        assert buys() == [f'start {a} 28']
+        press()
+        assert len(buys()) == 1, 'held down: nothing more'
+        h.tick(1.5)
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 30714, 860000)
+        h.tick(0.25)
+        assert buys() == [f'start {a} 28', f'pay {a} 28']
+        g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED')
+        # a dearer total waits for a second press, not for the second half of a double one
+        row = start()
+        press()
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 32000, 896000)
+        h.tick(0.25)
+        press()
+        assert buys() == [f'start {a} 28'] and any('再点 [确认]（或按 s-F） 才买' in t for t in texts()), texts()
+        h.tick(1)
+        press()
+        assert buys() == [f'start {a} 28', f'pay {a} 28']
+        g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED')
+        # a row that has just changed is not bought
+        row = start()
+        row.since = c.clock
+        press()
+        assert buys() == [] and chat('这一行刚变了')
+        # the key's meaning changes under the finger: a press for a [确认] that has just run out does not buy the next item
+        b = ids[3]
+        for end in (lambda: g.FIRE(b'COMMODITY_PRICE_UNAVAILABLE'), lambda: until(lambda: chat('报价过期了'), 25, 'the quote runs out')):
+            start()
+            lines(FULL % (a, 47000, 32629), FULL % (b, 1410000, 978867))
+            g.TIERS[b] = h.lua.eval('{ { 600000, 20 }, { 1400000, 5 } }')
+            n = len(g.ROUNDS)
+            until(lambda: len(g.ROUNDS) == n + 1, 60, 'a round')
+            results((a, 30000, 125), (b, 600000, 25))
+            for _ in range(40):
+                if all(row_of(i) and row_of(i).buy.shown for i in (a, b)):
+                    break
+                for i in (a, b):
+                    if i in g.CHECKED.values():
+                        g.FIRE(b'COMMODITY_SEARCH_RESULTS_UPDATED', i)
+                h.tick(0.25)
+            h.tick(1)
+            first, other = panel.first.item.id, b if panel.first.item.id == a else a
+            click(row_of(other))
+            assert buys() == [f'start {other} {20 if other == b else 28}'], buys()
+            g.FIRE(b'COMMODITY_PRICE_UPDATED', 1, 12000000 if other == b else 896000)
+            h.tick(1)
+            assert row_of(other).buy.text.decode() == '确认'
+            end()
+            press()
+            assert not [x for x in buys() if x.endswith(f' {first} {28 if first == a else 20}')] and chat('这一行刚变了'), buys()
+            h.tick(1)
+            press()
+            assert buys()[-1].startswith(f'start {first} ')
+            g.FIRE(b'COMMODITY_PRICE_UNAVAILABLE')
+        # over 100 gold: two presses
+        row = start(tiers='{ { 600000, 20 }, { 1400000, 5 } }', price=600000, line=FULL % (a, 1410000, 978867), units=20)
+        press()
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 600000, 12000000)
+        h.tick(1)
+        assert buys() == [f'start {a} 20'] and row.buy.text.decode() == '确认'
+        press()
+        assert buys() == [f'start {a} 20', f'pay {a} 20']
+        g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED')
+        # on another page: it turns the page, the next press buys
+        row = start()
+        panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
+        press()
+        assert buys() == [] and chat('看清楚再按一次') and row_of(a).buy.text.decode() == '买 28 个'
+        h.tick(1)
+        press()
+        assert buys() == [f'start {a} 28']
+        g.FIRE(b'COMMODITY_PRICE_UNAVAILABLE')
+        # nothing to buy: a word, the page stays
+        S.Stop()
+        assert bound() == [] and press() is False, 'the key has its own job again'
+        lines(FULL % (a, 47000, 32629))
+        n = len(g.ROUNDS)
+        btn.scripts[b'OnClick'](btn)
+        until(lambda: len(g.ROUNDS) == n + 1, 10, 'a round')
+        results((a, 46000, 5))
+        panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
+        g.BUYS = h.lua.table()
+        press()
+        assert buys() == [] and chat('现在没有可以买的低价货') and not panel.tabs.sell.enabled, 'still on the sell page'
+        panel.tabs.buy.scripts[b'OnClick'](panel.tabs.buy)
+        # combat: let go before the client locks the bindings, taken up again afterwards
+        def fight(on):                   # the client locks the bindings right after the first event, frees them before the second
+            g.INCOMBAT = None
+            g.FIRE(b'PLAYER_REGEN_DISABLED' if on else b'PLAYER_REGEN_ENABLED')
+            g.INCOMBAT = True if on else None
+        Q.AskKey()
+        fight(True)
+        assert bound() == [] and window.shown is False, 'the window lets go of the keyboard too'
+        Q.AskKey()
+        assert window.shown is False and chat('战斗中不能设快捷键')
+        S.SetKey(b'F9')
+        assert bound() == []
+        fight(False)
+        assert bound() == ['F9']
+        fight(True)
+        S.Stop()
+        fight(False)
+        assert bound() == [], 'stopped in combat: not bound again'
+        g.FIRE(b'AUCTION_HOUSE_CLOSED')
+        # started in the middle of a fight: bound when it is over, and not promised before
+        g.INCOMBAT = True
+        S.Start()
+        h.tick(1)
+        assert bound() == [] and not any('按 F9' in t for t in texts())
+        fight(False)
+        assert bound() == ['F9']
+        S.Stop()
+        S.SetKey(None)
+        start()
+        assert bound() == [] and g.DSHChatDB.ah.buyKey is None and not any('按 F9' in t for t in texts())
+        print('OK  sound switch; buy key: none by default, only while the watch runs, one press = one click on the first [买]')
+
+        # 5h. in English: the panel, its tooltips, the chat lines; switched on the panel, back again
+        cjk = re.compile('[\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]')
+        h.ns.Core.SetLanguage(True)
+        for word in ('Consumables', 'Other items', 'All items'):
+            panel.only.scripts[b'OnClick'](panel.only)
+            assert panel.only.text.decode() == word
+        assert g.DSHChatDB.lang == b'en' and btn.text == b'Stop watch' and g.BUTTON(b'DSH Deals') is not None
+        said = []
+        def collect():
+            said.extend(c.chat)
+            c.chat.clear()
+            parts = [panel, panel.tabs] + [r for r in panel.rows.values() if r.shown]
+            said.extend(v.text.decode() for p in parts for k, v in p.items() if k != b'lang' and h.lua.eval('type')(v) == b'table' and isinstance(v.text, bytes))
+        S.SetKey(b'F9')
+        S.OnLines(('W1;U;%d;欧服 PvP 部落\n' % g.time() + FULL % (a, 47000, 32629)).encode())
+        assert not any('F9' in t for t in texts()), 'judged anew: no offer to name meanwhile'
+        n = len(g.ROUNDS)
+        until(lambda: len(g.ROUNDS) == n + 1, 60, 'the next round')
+        results((a, 30000, 125))
+        until(lambda: row_of(a).buy.text == b'Buy 28', 5, 'read again')
+        h.tick(1)
+        collect()
+        assert 'Buy (1)' in said and 'Buy 28' in said and any('F9 buys item:' in t for t in said) and any(t.startswith('Ref. prices: EU PvP Horde · Data by Umbral') for t in said), said
+        for handler in (panel.rows[1], panel.rows[1].buy, btn):
+            g.TIP = h.lua.table()
+            handler.scripts[b'OnEnter'](handler)
+            said.extend(t.decode() for t in g.TIP.values())
+        assert any('Usually 24g (14-day average), 22g 8s to 38g 74s over 30 days' in t for t in said), said[-12:]
+        press9 = lambda: g.PRESS(b'F9')
+        press9()
+        h.tick(0.25)
+        collect()
+        g.FIRE(b'COMMODITY_PRICE_UPDATED', 32000, 896000)
+        h.tick(1)
+        collect()
+        assert any('now costs 89g 60s: click [Confirm] or press F9 to buy' in t for t in said), said[-20:]
+        press9()
+        g.FIRE(b'COMMODITY_PURCHASE_SUCCEEDED')
+        h.tick(0.25)
+        collect()
+        assert any('Bought: ' in t and '× 28 for 89g 60s' in t for t in said), said[-20:]
+        panel.tabs.sell.scripts[b'OnClick'](panel.tabs.sell)
+        cmd('scan')
+        cmd('scan sound')
+        cmd('scan sound')
+        cmd('scan add')
+        cmd('scan add 13468')
+        cmd('scan del 13468')
+        collect()
+        assert not [t for t in said if 'bring about' in t] and any('the profit is about' in t for t in said), 'what is earned is called profit'
+        assert not [t for t in said if cjk.search(t)], [t for t in said if cjk.search(t)]
+        sent.clear()
+        h.ns.Core.AskLines = real_ask
+        h.ns.Core.AskLines(h.ns.Core)
+        h.tick(0.25)
+        assert sent[-1]['lang'] == 'en', sent
+        Q.AskKey()
+        assert window.text.text.decode().startswith('Press the key to buy with')
+        down(b'ESCAPE')
+        S.SetKey(None)
+        h.ns.Core.SetLanguage(False)
+        assert g.DSHChatDB.lang is None and btn.text.decode() == '停止盯盘' and panel.item.text.decode() == '物品' and panel.tabs.sell.text.decode().startswith('卖')
+        h.ns.Core.AskLines(h.ns.Core)
+        h.tick(0.25)
+        assert 'lang' not in sent[-1], sent[-1]
+        S.Stop()
+        h.tick(12.5)
+        assert len(g.FORBIDDEN) == 0, [x.decode() for x in g.FORBIDDEN.values()]
+        print(f'OK  English: {len(said)} texts of the panel, the tooltips and the chat, no Chinese among them; back to Chinese')
 
         # 6. the same verdict as DSH's own rule, on 400 random ladders
         cases, lots = judge_cases(), 0

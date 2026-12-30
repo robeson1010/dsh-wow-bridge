@@ -19,7 +19,7 @@ sys.path.insert(0, os.path.join(ROOT, '..', 'compact-minimap', 'tools', 'vendor'
 from lupa.lua51 import LuaRuntime  # noqa: E402
 
 PIPE = 'DSHBridgeTest'
-ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'Core.lua', 'QuickMenu.lua', 'Watchlist.lua', 'AuctionPanel.lua', 'Scanner.lua', 'MarketIndex.lua']
+ADDON_FILES = ['Codec.lua', 'Font.lua', 'Mailbox.lua', 'Voice.lua', 'English.lua', 'Core.lua', 'QuickMenu.lua', 'Watchlist.lua', 'AuctionPanel.lua', 'Scanner.lua', 'MarketIndex.lua']
 
 
 def advances(path):
@@ -148,7 +148,7 @@ def make_lua(client):
         return fs
       end
       FRAMES = {}
-      function CreateFrame(kind, _, parent) local f = setmetatable({ scripts = {}, kind = kind, parent = parent }, FrameMT) FRAMES[#FRAMES + 1] = f return f end
+      function CreateFrame(kind, name, parent) local f = setmetatable({ scripts = {}, kind = kind, parent = parent }, FrameMT) FRAMES[#FRAMES + 1] = f if name then _G[name] = f end return f end
       UIParent = CreateFrame()
       GameFontNormal = {}
       function GetPhysicalScreenSize() return 1920, 1080 end
@@ -202,6 +202,8 @@ def make_lua(client):
       local function NewDesc(kind, text, cb) return setmetatable({ kind = kind, text = text, cb = cb, enabled = true, entries = {} }, Desc) end
       function Desc:CreateTitle(text) local d = NewDesc("title", text) table.insert(self.entries, d) return d end
       function Desc:CreateButton(text, cb) local d = NewDesc("button", text, cb) table.insert(self.entries, d) return d end
+      function Desc:CreateCheckbox(text, checked, cb) local d = NewDesc("checkbox", text, cb) d.checked = checked table.insert(self.entries, d) return d end
+      function Desc:CreateRadio(text, checked, cb, data) local d = NewDesc("radio", text, function() return cb(data) end) d.checked = function() return checked(data) end table.insert(self.entries, d) return d end
       function Desc:CreateDivider() local d = NewDesc("divider") table.insert(self.entries, d) return d end
       function Desc:SetEnabled(v) self.enabled = v end
       function Desc:SetTooltip(fn) self.tooltip = fn end
@@ -485,8 +487,31 @@ def main():
         assert '裁缝' not in [s[1] for s in sub[2:]] and len(sub) == 2 + 8, sub           # the other 8, herbalism skipped
         assert labels[9] == ('button', '买卖行情：现在该买什么、卖什么') and labels[10] == ('button', '买卖时段：什么时候买卖最划算'), labels
         assert labels[11] == ('button', '大盘曲线：涨跌和星期规律'), labels
-        assert labels[12] == ('divider', ''), labels
-        assert text(top[13]).startswith('自定义问题') and top[13].enabled is False and len(top) == 14, labels
+        assert labels[12] == ('button', '盯盘：声音和快捷键') and labels[13][1].startswith('拍卖行界面语言 / '), labels
+        assert labels[14] == ('divider', ''), labels
+        assert text(top[15]).startswith('自定义问题') and top[15].enabled is False and len(top) == 16, labels
+        # the watch's sound is on, no key is set; the language: Chinese until picked, only the auction house entries change
+        sound, key = items(top[12])
+        assert sound.kind == b'checkbox' and sound.checked() is True and text(key) == '购买快捷键：没有设（点这里设）'
+        sound.cb()
+        assert sound.checked() is False and g.DSHChatDB.ah.quiet is True
+        sound.cb()
+        assert sound.checked() is True and g.DSHChatDB.ah.quiet is None
+        zh, en = items(top[13])
+        assert (text(zh), text(en)) == ('中文', 'English') and zh.checked() is True and en.checked() is False
+        en.cb()
+        assert g.DSHChatDB.lang == b'en' and en.checked() is True and h.client.chat[-1].endswith('in the language of your game.')
+        open_menu()
+        other = [text(x) for x in items(None)]
+        assert other[:7] == [l[1] for l in labels[:7]] and other[7:13] == ['Price check: the item under the mouse', 'Crafting profit', 'Market: what to buy and what to sell now',
+            'Best times to buy and sell', 'Market curves: ups, downs and weekdays', 'Watch: sound and buy key'] and other[15] == labels[15][1], other
+        assert [text(x) for x in items(items(None)[8])][2:5] == ['Alchemy', 'Blacksmithing', 'Cooking']
+        h.client.spoken.clear()
+        items(items(None)[8])[2].cb()
+        assert sent_q()['q'].startswith('制作利润：炼金 '), 'the question itself stays Chinese'
+        items(items(None)[13])[0].cb()
+        assert g.DSHChatDB.lang is None and h.client.chat[-1].endswith('拍卖行界面是中文了。DSH 聊天不变。')
+        h.client.clock += 2
         # A channel selection opens native chat with the slash command and does not send a request.
         channel_items = items(top[1])
         assert [text(x) for x in channel_items] == ['/DSH · DSH 提问', '/S · 说话', '/P · 小队', '/G · 公会']
@@ -591,7 +616,7 @@ def main():
         g.SlashCmdList[b'DSHC'](b'add')
         assert any('用法：/dshc add' in l for l in h.client.chat)
         open_menu()
-        custom = items(None)[13]
+        custom = items(None)[15]
         assert text(custom) == '[Empty Thaumaturgy Vesse…' and custom.enabled is not False, text(custom)   # 24 chars; tooltip has it all
         h.client.clock += 2
         custom.cb()
@@ -785,6 +810,26 @@ def main():
         items_ = [(it.id, it.qty) for it in spec[b'items'].values()]   # bytes keys (encoding=None); .items is a lupa method
         assert len(items_) == 12 and items_[0] == (1001, 1000) and items_[1] == (1002, 2), items_
         assert spec.title.decode('utf-8') == '标题'
+        # the same messages in English
+        core, spec = h.ns.Core, h.ns.Core.LastBuy()
+        core.SetLanguage(True)
+        h.client.chat.clear()
+        core.AddBuy(spec, False)
+        g.SlashCmdList[b'DSHC'](b'buy')
+        h.tick(1)
+        lines_ = [l.replace('DSH 采购', '') for l in h.client.chat]
+        assert lines_ and any('shopping list' in l.lower() for l in lines_) and not [l for l in lines_ if any('\u3000' <= ch <= '\u9fff' for ch in l)], lines_
+        # what waits next to the DSH button: English only while it is all for the auction house windows
+        def both(*kinds):
+            real = core.Waiting
+            core.Waiting = lambda: (len(kinds), 3.2, kinds[0], False, all(k in (b'watch', b'index') for k in kinds))
+            try:
+                return h.ns.QuickMenu.StatusText().decode()
+            finally:
+                core.Waiting = real
+        assert both(b'watch', b'index') == 'Getting reference prices… 3 s (2 requests)' and both(b'ask', b'watch') == '正在回复… 3 秒（2 个问题）', both(b'watch', b'index')
+        core.SetLanguage(False)
+        assert both(b'index') == '正在取大盘… 3 秒'
         print('OK  shopping list: buy line hidden, offered with a link, added only on click / quick menu / /dshc buy / request, AH tab, busy AH, /reload, parser')
 
         # 11. map locations: Blizzard's own map-pin link; a pin only on click (Blizzard's handler) or when asked
